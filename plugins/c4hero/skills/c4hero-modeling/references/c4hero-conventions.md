@@ -4,7 +4,7 @@ How c4hero stores what Structurizr DSL has no keyword for. Use the CLI flag when
 
 ## Identifiers
 
-The element identifier in the DSL is the element's id (`orderService = container "Order Service" ...`). The CLI derives it from the name (camelCase, unique) or takes `--id`. `rename-id` rewrites it everywhere. Relationship ids (`rel-N`) are not stored: they are regenerated on each parse, so address relationships as `'src->dst'`.
+The element identifier in the DSL is the element's id (`orderService = container "Order Service" ...`). The CLI derives it from the name (camelCase, unique) or takes `--id`. `rename-id` rewrites it everywhere. Relationship ids (`rel-N`) are not stored: they are regenerated on each parse, so address relationships as `'src->dst'`. The app's inspector shows each element's, deployment element's and relationship's reference in this form, and copies it on click.
 
 ## `properties { }` keys
 

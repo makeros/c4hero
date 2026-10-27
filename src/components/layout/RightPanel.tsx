@@ -10,6 +10,8 @@ import { FieldLabel, EditableField, TechnologyField, OwnerField } from './right-
 import GroupProperties from './right-panel/GroupProperties'
 import DeploymentElementProperties from './right-panel/DeploymentElementProperties'
 import DocumentsTab from './right-panel/DocumentsTab'
+import IdChip from './right-panel/IdChip'
+import { relationshipRef } from '@/lib/itemRef'
 import { useAiProvider } from '@/store/ai-settings'
 import { suggestFieldValue, suggestTags } from '@/lib/ai'
 
@@ -194,6 +196,7 @@ function ElementProperties({ element, onClose }: { element: ModelElement; onClos
         <div>
           <div className="text-sm font-semibold">{element.name}</div>
           <div className="text-[11px]" style={{ color: typeColor }}>{getElementTypeLabel(element)}</div>
+          <IdChip label={element.id} />
         </div>
         <div className="flex items-center gap-1">
           {/* When AI is configured + enabled, an "auto-fill missing fields" action
@@ -528,6 +531,7 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
   const source = elementMap.get(relationship.sourceId)
   const dest = elementMap.get(relationship.destinationId)
   const safeUrl = relationship.url ? normalizeSafeExternalUrl(relationship.url) : null
+  const relRef = relationshipRef(relationship, workspace?.model.relationships ?? [])
 
   return (
     <div className="flex flex-1 flex-col">
@@ -540,6 +544,7 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
             <span className="truncate max-w-[80px]">{dest?.name ?? '?'}</span>
           </div>
           <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>Relationship</div>
+          <IdChip label={`${relationship.sourceId}->${relationship.destinationId}`} copyText={relRef} />
         </div>
         <div className="flex items-center gap-1">
           {!readOnly && (

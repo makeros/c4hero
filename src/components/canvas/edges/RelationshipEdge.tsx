@@ -11,7 +11,7 @@ import {
 import type { Relationship, RelationshipStyle } from '@/types/model'
 import DocumentIndicator from '../DocumentIndicator'
 import { useSettingsStore } from '@/store/settings'
-import { getEdgeLabelDensity, orderBadgePosition, truncateEdgeLabel } from './relationshipEdgeLabels'
+import { getEdgeLabelDensity, getStepBadgePosition, truncateEdgeLabel } from './relationshipEdgeLabels'
 
 interface RelationshipEdgeData {
   relationship: Relationship
@@ -91,9 +91,7 @@ function RelationshipEdge({
     })
   }
 
-  const [badgeX, badgeY] = orderBadgePosition(
-    sourceX, sourceY, targetX, targetY, sourcePosition, lineStyle === 'Straight',
-  )
+  const [badgeX, badgeY] = getStepBadgePosition({ lineStyle, sourceX, sourceY, targetX, targetY, sourcePosition })
 
   // Apply style from RelationshipStyle if available
   const strokeColor = emphasized
@@ -156,8 +154,7 @@ function RelationshipEdge({
         markerStart={emphasized ? 'url(#c4-dot-selected)' : 'url(#c4-dot)'}
         markerEnd={emphasized ? 'url(#c4-arrow-selected)' : 'url(#c4-arrow)'}
       />
-      {/* Dynamic-view interaction order badge — a numbered chip near the
-          source end, so the description label at the midpoint can't cover it. */}
+      {/* Dynamic-view interaction order badge — a numbered chip near the edge's start. */}
       {order && (
         <EdgeLabelRenderer>
           <div

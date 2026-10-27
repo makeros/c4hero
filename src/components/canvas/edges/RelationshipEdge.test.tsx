@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { Position } from '@xyflow/react'
 import RelationshipEdge from './RelationshipEdge'
-import { getEdgeLabelDensity, orderBadgePosition, truncateEdgeLabel } from './relationshipEdgeLabels'
+import { getEdgeLabelDensity, getStepBadgePosition, truncateEdgeLabel } from './relationshipEdgeLabels'
 
 vi.mock('@xyflow/react', async () => {
   const actual = await vi.importActual<typeof import('@xyflow/react')>('@xyflow/react')
@@ -124,22 +124,29 @@ describe('RelationshipEdge document indicator', () => {
   })
 })
 
-describe('orderBadgePosition', () => {
+describe('getStepBadgePosition', () => {
+  const at = (sourceX: number, sourceY: number, targetX: number, targetY: number, sourcePosition: Position, straight = false) =>
+    getStepBadgePosition({ lineStyle: straight ? 'Straight' : undefined, sourceX, sourceY, targetX, targetY, sourcePosition })
+
   it('sits just outside the source side for curved and orthogonal edges', () => {
-    expect(orderBadgePosition(100, 100, 400, 300, Position.Right, false)).toEqual([122, 100])
-    expect(orderBadgePosition(100, 100, 400, 300, Position.Bottom, false)).toEqual([100, 122])
-    expect(orderBadgePosition(100, 100, 0, 0, Position.Left, false)).toEqual([78, 100])
-    expect(orderBadgePosition(100, 100, 0, 0, Position.Top, false)).toEqual([100, 78])
+    expect(at(100, 100, 400, 300, Position.Right)).toEqual([124, 100])
+    expect(at(100, 100, 400, 300, Position.Bottom)).toEqual([100, 124])
+    expect(at(100, 100, 0, 0, Position.Left)).toEqual([76, 100])
+    expect(at(100, 100, 0, 0, Position.Top)).toEqual([100, 76])
   })
 
   it('follows the line toward the target for straight edges', () => {
-    const [x, y] = orderBadgePosition(0, 0, 30, 40, Position.Right, true)
-    expect(x).toBeCloseTo(13.2)
-    expect(y).toBeCloseTo(17.6)
+    const [x, y] = at(0, 0, 30, 40, Position.Right, true)
+    expect(x).toBeCloseTo(10.5)
+    expect(y).toBeCloseTo(14)
+  })
+
+  it('pulls the badge in on short edges so it stays on the line', () => {
+    expect(at(0, 0, 40, 0, Position.Right)).toEqual([14, 0])
   })
 
   it('stays far from the midpoint label on a long edge', () => {
-    const [x] = orderBadgePosition(0, 0, 400, 0, Position.Right, false)
+    const [x] = at(0, 0, 400, 0, Position.Right)
     expect(x).toBeLessThan(50)
   })
 })

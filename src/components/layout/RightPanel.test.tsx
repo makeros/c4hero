@@ -6,6 +6,8 @@ import RightPanel from './RightPanel'
 
 vi.mock('lucide-react', () => ({
   X: () => null,
+  Copy: () => null,
+  Check: () => null,
   Plus: () => null,
   ArrowRight: () => null,
   ExternalLink: () => null,
@@ -102,6 +104,26 @@ describe('RightPanel', () => {
     render(<RightPanel />)
     // Description appears in an input field
     expect(screen.getByDisplayValue('uses')).toBeTruthy()
+  })
+
+  it('copies the element identifier from the header chip', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    useWorkspaceStore.getState().loadWorkspace(makeWs())
+    useWorkspaceStore.getState().selectElements(['alice'])
+    render(<RightPanel />)
+    await userEvent.click(screen.getByLabelText('Copy identifier alice'))
+    expect(writeText).toHaveBeenCalledWith('alice')
+  })
+
+  it('copies the relationship as src->dst from the header chip', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    useWorkspaceStore.getState().loadWorkspace(makeWs())
+    useWorkspaceStore.getState().selectRelationship('rel1')
+    render(<RightPanel />)
+    await userEvent.click(screen.getByLabelText('Copy identifier alice->api'))
+    expect(writeText).toHaveBeenCalledWith('alice->api')
   })
 
   it('shows document link rows when selecting an element with documents set', () => {

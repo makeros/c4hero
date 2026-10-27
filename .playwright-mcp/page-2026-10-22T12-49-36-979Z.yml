@@ -1,0 +1,128 @@
+- generic [ref=e2]:
+  - link "Skip to main content" [ref=e5] [cursor=pointer]:
+    - /url: "#c4hero-canvas"
+  - generic [ref=e6]:
+    - main "Architecture diagram canvas" [ref=e7]:
+      - application [ref=e9]:
+        - generic [ref=e11]:
+          - generic:
+            - generic:
+              - img:
+                - group "Edge from customer to internetBanking" [ref=e12] [cursor=pointer]
+              - img:
+                - group "Edge from internetBanking to mainframe" [ref=e18] [cursor=pointer]
+              - img:
+                - group "Edge from internetBanking to email" [ref=e24] [cursor=pointer]
+              - img:
+                - group "Edge from email to customer" [ref=e30] [cursor=pointer]
+              - img:
+                - group "Edge from customer to supportStaff" [ref=e36] [cursor=pointer]
+              - img:
+                - group "Edge from supportStaff to mainframe" [ref=e42] [cursor=pointer]
+              - img:
+                - group "Edge from customer to atm" [ref=e48] [cursor=pointer]
+              - img:
+                - group "Edge from atm to mainframe" [ref=e54] [cursor=pointer]
+              - img:
+                - group "Edge from backoffice to mainframe" [ref=e60] [cursor=pointer]
+            - generic:
+              - generic [ref=e66]: Views account balances and makes payments
+              - generic [ref=e69]: Gets account information from
+              - generic [ref=e72]: Sends e-mail using
+              - generic [ref=e75]: Sends e-mails to
+              - generic [ref=e78]:
+                - generic [ref=e79]: Asks questions to
+                - generic [ref=e81]: Telephone
+              - generic [ref=e83]: Uses
+              - generic [ref=e86]: Withdraws cash
+              - generic [ref=e89]: Uses
+              - generic [ref=e92]: Uses
+            - generic:
+              - group [ref=e95] [cursor=pointer]:
+                - 'figure "External Person: Personal Banking Customer - A customer of the bank, with personal bank accounts." [ref=e96]':
+                  - generic [ref=e97]:
+                    - button "Personal Banking Customer" [ref=e103]
+                    - generic "Personal Banking Customer appears in 3 views" [ref=e105]: 3×
+                  - paragraph [ref=e106]: A customer of the bank, with personal bank accounts.
+                  - generic [ref=e107]: External
+              - group [ref=e115] [cursor=pointer]:
+                - 'figure "Software System: Internet Banking System - Allows customers to view information about their bank accounts, and make payments." [ref=e116]':
+                  - generic [ref=e117]:
+                    - button "Internet Banking System" [ref=e122]
+                    - generic "Internet Banking System appears in 2 views" [ref=e124]: 2×
+                  - paragraph [ref=e125]: Allows customers to view information about their bank accounts, and make payments.
+                  - generic [ref=e126]: System
+                  - button "Zoom into Internet Banking System" [ref=e129]
+              - group [ref=e137] [cursor=pointer]:
+                - 'figure "Software System: Mainframe Banking System - Stores all of the core banking information about customers, accounts, transactions, etc." [ref=e138]':
+                  - generic [ref=e139]:
+                    - button "Mainframe Banking System" [ref=e144]
+                    - generic "Mainframe Banking System appears in 4 views" [ref=e146]: 4×
+                  - paragraph [ref=e147]: Stores all of the core banking information about customers, accounts, transactions, etc.
+                  - generic [ref=e148]: System
+                  - button "Zoom into Mainframe Banking System" [ref=e151]
+              - group [ref=e161] [cursor=pointer]:
+                - 'figure "Software System: E-mail System - The internal Microsoft Exchange e-mail system." [ref=e162]':
+                  - generic [ref=e163]:
+                    - button "E-mail System" [ref=e168]
+                    - generic "E-mail System appears in 4 views" [ref=e170]: 4×
+                  - paragraph [ref=e171]: The internal Microsoft Exchange e-mail system.
+                  - generic [ref=e172]: System
+                  - button "Zoom into E-mail System" [ref=e175]
+              - group [ref=e185] [cursor=pointer]:
+                - 'figure "Software System: ATM - Allows customers to withdraw cash." [ref=e186]':
+                  - button "ATM" [ref=e192]
+                  - paragraph [ref=e193]: Allows customers to withdraw cash.
+                  - generic [ref=e194]: System
+                  - button "Zoom into ATM" [ref=e197]
+              - group [ref=e205] [cursor=pointer]:
+                - 'figure "Person: Customer Service Staff - Customer service staff within the bank." [ref=e206]':
+                  - button "Customer Service Staff" [ref=e213]
+                  - paragraph [ref=e214]: Customer service staff within the bank.
+                  - generic [ref=e215]: Person
+              - group [ref=e221] [cursor=pointer]:
+                - 'figure "Person: Back Office Staff - Administration and support staff within the bank." [ref=e222]':
+                  - button "Back Office Staff" [ref=e229]
+                  - paragraph [ref=e230]: Administration and support staff within the bank.
+                  - generic [ref=e231]: Person
+    - navigation "Workspace navigation":
+      - generic [ref=e238]:
+        - img "c4hero" [ref=e240]
+        - generic [ref=e241]: Big Bank plc
+        - button "Switch view" [ref=e244] [cursor=pointer]:
+          - generic [ref=e245]: System Landscape
+          - generic [ref=e246]: Map
+        - button "No file linked — click to save to a .dsl file" [ref=e249] [cursor=pointer]
+        - button "Export" [ref=e251]
+        - button "Command palette" [ref=e255]
+        - link "C4 cheat sheet" [active] [ref=e258] [cursor=pointer]:
+          - /url: /cheat-sheet
+        - button "Documents" [pressed] [ref=e261]
+    - navigation "Tools":
+      - toolbar "Canvas tools" [ref=e266]:
+        - button "Multi-select (tap multiple nodes)" [ref=e267] [cursor=pointer]
+        - button "Zoom to fit" [ref=e275] [cursor=pointer]
+        - button "Canvas settings" [ref=e282] [cursor=pointer]
+    - complementary "Element inspector"
+    - complementary "Documents" [ref=e286]:
+      - separator "Resize documents sidebar" [ref=e287]
+      - generic [ref=e288]:
+        - generic [ref=e289]: Documents
+        - button "Close documents sidebar" [ref=e290]
+      - generic [ref=e294]: No document links yet — add them in the inspector's Documents tab.
+    - complementary "Highlighter" [ref=e296]:
+      - toolbar "Highlighter facets" [ref=e297]:
+        - button "Highlight by Tag" [ref=e298] [cursor=pointer]:
+          - generic [ref=e302]: Tag
+        - button "Highlight by Status" [ref=e303] [cursor=pointer]:
+          - generic [ref=e306]: Status
+        - button "Highlight by Tech" [ref=e307] [cursor=pointer]:
+          - generic [ref=e311]: Tech
+        - button "Highlight by Team" [ref=e312] [cursor=pointer]:
+          - generic [ref=e318]: Team
+    - generic [ref=e319]:
+      - button "Zoom out" [ref=e320] [cursor=pointer]
+      - generic [ref=e322]: 57%
+      - button "Zoom in" [ref=e323] [cursor=pointer]
+      - button "Fit to screen" [ref=e326] [cursor=pointer]
+    - generic: v0.4.0 · 2ea8be1

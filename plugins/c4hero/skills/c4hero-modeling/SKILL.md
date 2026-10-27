@@ -66,6 +66,12 @@ c4hero update-rel 'orderService->billingService' --match "Reads from" --descript
 c4hero unrelate 'orderService->billingService' --match "Sends invoices to"
 ```
 
+The user may paste references copied from the c4hero inspector. Use them as-is,
+without looking the item up by name or view first: a bare identifier
+(`serverA`) is an element `<ref>` (or a deployment `<ref>` for nodes and
+instances), `serverA->serverB` is a `<relRef>` (quote it), and
+`'api->db' --match "Reads from"` is a `<relRef>` plus its `--match`.
+
 ## Identifiers and names
 
 New elements get `--id <ident>` or an identifier derived from the name

@@ -5,6 +5,8 @@ import FloatingInspector from './FloatingInspector'
 
 vi.mock('lucide-react', () => ({
   X: () => null,
+  Copy: () => null,
+  Check: () => null,
   MoreHorizontal: () => null,
   Plus: () => null,
   ArrowRight: () => null,

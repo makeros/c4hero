@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type: definitions, use-for / not-for guidance, real-world examples, an
   element × view matrix, and a "What is it?" decision guide mapping everyday
   things to the element type they should be modeled as.
+- **Copyable identifiers in the inspector.** Elements, deployment elements and
+  relationships show their DSL reference under the name (`serverA`,
+  `labUser->experimentDesign`); clicking copies it, in the form the c4hero CLI
+  accepts, so it can be pasted into a conversation with an agent. Parallel
+  relationships copy `'src->dst' --match "<description>"`. The plugin's
+  modeling skill tells agents to use pasted references as-is.
 
 ## [0.4.0] - 2026-08-30
 

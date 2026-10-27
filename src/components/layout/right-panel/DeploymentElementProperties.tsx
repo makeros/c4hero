@@ -3,6 +3,7 @@ import type { SelectedDeploymentElement } from '@/store/workspace-selectors'
 import { X, Trash2, ArrowRight } from 'lucide-react'
 import { FieldLabel, EditableField } from './fields'
 import DocumentsTab from './DocumentsTab'
+import IdChip from './IdChip'
 
 const KIND_LABELS: Record<SelectedDeploymentElement['kind'], string> = {
   deploymentNode: 'Deployment Node',
@@ -36,6 +37,7 @@ export default function DeploymentElementProperties({ sel, onClose }: {
           <div className="text-[11px]" style={{ color: 'var(--color-accent)' }}>
             {KIND_LABELS[sel.kind]} — {sel.environment}
           </div>
+          <IdChip label={id} />
         </div>
         <div className="flex items-center gap-1">
           {!readOnly && (

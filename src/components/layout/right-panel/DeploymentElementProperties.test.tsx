@@ -5,7 +5,10 @@ import DeploymentElementProperties from './DeploymentElementProperties'
 
 vi.mock('lucide-react', () => ({
   X: () => null,
+  Copy: () => null,
+  Check: () => null,
   Trash2: () => null,
+  Plus: () => null,
   ArrowRight: () => null,
 }))
 
@@ -57,6 +60,15 @@ describe('DeploymentElementProperties', () => {
 
     expect(screen.getByText('Server')).toBeTruthy()
     expect(screen.getByLabelText(/delete deployment node/i)).toBeTruthy()
+  })
+
+  it('shows the identifier chip for deployment nodes and instances', () => {
+    const ws = useWorkspaceStore.getState().workspace!
+    const { unmount } = render(<DeploymentElementProperties sel={getSelectedDeploymentElement(ws, ['node1'])!} onClose={() => {}} />)
+    expect(screen.getByLabelText('Copy identifier node1')).toBeTruthy()
+    unmount()
+    render(<DeploymentElementProperties sel={getSelectedDeploymentElement(ws, ['inst1'])!} onClose={() => {}} />)
+    expect(screen.getByLabelText('Copy identifier inst1')).toBeTruthy()
   })
 
   it('hides the delete button for a deployment node when readOnly, keeping details visible', () => {

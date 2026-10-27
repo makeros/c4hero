@@ -44,30 +44,38 @@ export function truncateEdgeLabel(text: string, maxChars: number): string {
   return `${trimmed.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`
 }
 
-// Distance from the source endpoint to the order badge's centre: clear of
-// the start dot, and far from the midpoint where the description label sits.
-const ORDER_BADGE_DISTANCE = 22
+const STEP_BADGE_OFFSET = 24
 
-const OUTWARD: Record<Position, [number, number]> = {
-  [Position.Left]: [-1, 0],
-  [Position.Right]: [1, 0],
-  [Position.Top]: [0, -1],
-  [Position.Bottom]: [0, 1],
-}
-
-/**
- * Where the dynamic-view order badge goes: just after the source end of the
- * edge. Curved and orthogonal edges leave the node perpendicular to its side;
- * straight edges head directly at the target.
- */
-export function orderBadgePosition(
-  sourceX: number, sourceY: number, targetX: number, targetY: number,
-  sourcePosition: Position, straight: boolean,
-): [number, number] {
-  let [dx, dy] = OUTWARD[sourcePosition] ?? [0, 0]
-  if (straight) {
-    const len = Math.hypot(targetX - sourceX, targetY - sourceY)
-    if (len > 0) [dx, dy] = [(targetX - sourceX) / len, (targetY - sourceY) / len]
+/** Where a dynamic-view step badge sits: just past the start of the edge, so
+ *  the description label at the midpoint can't cover it. Curved and orthogonal
+ *  edges leave the source perpendicular to its side; straight ones head for the
+ *  target. Short edges pull the badge in so it stays on the line. */
+export function getStepBadgePosition({
+  lineStyle,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+}: {
+  lineStyle?: Relationship['lineStyle']
+  sourceX: number
+  sourceY: number
+  targetX: number
+  targetY: number
+  sourcePosition: Position
+}): [number, number] {
+  const length = Math.hypot(targetX - sourceX, targetY - sourceY)
+  const offset = Math.min(STEP_BADGE_OFFSET, length * 0.35)
+  if (lineStyle === 'Straight') {
+    if (length === 0) return [sourceX, sourceY]
+    return [sourceX + ((targetX - sourceX) / length) * offset, sourceY + ((targetY - sourceY) / length) * offset]
   }
-  return [sourceX + dx * ORDER_BADGE_DISTANCE, sourceY + dy * ORDER_BADGE_DISTANCE]
+  switch (sourcePosition) {
+    case Position.Left:   return [sourceX - offset, sourceY]
+    case Position.Right:  return [sourceX + offset, sourceY]
+    case Position.Top:    return [sourceX, sourceY - offset]
+    case Position.Bottom: return [sourceX, sourceY + offset]
+    default:              return [sourceX, sourceY]
+  }
 }
