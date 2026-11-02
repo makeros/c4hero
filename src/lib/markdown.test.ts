@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { renderMarkdownToSafeHtml } from './markdown'
+import { formatFrontmatter, renderMarkdownToSafeHtml } from './markdown'
+
+describe('formatFrontmatter', () => {
+  it('rewrites frontmatter as bold keys followed by a horizontal rule', () => {
+    const md = '---\ntitle: "My doc"\nstatus: draft\n---\n# Body'
+    expect(formatFrontmatter(md)).toBe('**title**: My doc  \n**status**: draft\n\n---\n\n# Body')
+  })
+
+  it('joins list items and continuation lines into the value', () => {
+    const md = '---\ntags:\n  - a\n  - b\nsummary: >\n  line one\n  line two\nempty:\n---\nText'
+    expect(formatFrontmatter(md)).toBe('**tags**: a, b  \n**summary**: line one line two  \n**empty**:\n\n---\n\nText')
+  })
+
+  it('leaves documents without a leading frontmatter block untouched', () => {
+    expect(formatFrontmatter('# Title\n\n---\n\nkey: value')).toBe('# Title\n\n---\n\nkey: value')
+    expect(formatFrontmatter('---\nno closing fence')).toBe('---\nno closing fence')
+  })
+
+  it('renders the frontmatter as bold keys and an <hr> before the body', () => {
+    const html = renderMarkdownToSafeHtml('---\nowner: team-a\nupdated: 2026-01-01\n---\n\n# Body')
+    expect(html).toContain('<strong>owner</strong>: team-a<br><strong>updated</strong>: 2026-01-01</p>')
+    expect(html).toMatch(/<\/p>\s*<hr>\s*<h1/)
+    expect(html).not.toContain('<h2')
+  })
+})
 
 describe('renderMarkdownToSafeHtml', () => {
   it('renders a heading as an <h1> element', () => {

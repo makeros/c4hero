@@ -50,6 +50,41 @@ marked.use({
   ],
 })
 
+// A leading YAML frontmatter block (`---` … `---`/`...`) would otherwise render
+// as a stray <hr> plus a setext heading. Rewrite it as `**key**: value` lines
+// (hard line breaks) followed by a `---` rule separating it from the body.
+// Indented / `- item` lines continue the previous key's value; `|`/`>` block
+// indicators, comments and surrounding quotes are dropped.
+export function formatFrontmatter(markdown: string): string {
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/)
+  if (lines[0]?.trim() !== '---') return markdown
+  const end = lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line))
+  if (end === -1) return markdown
+
+  const entries: { key: string; parts: string[]; list: boolean }[] = []
+  const unquote = (v: string) => v.replace(/^(['"])(.*)\1$/, '$2')
+  for (const line of lines.slice(1, end)) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const keyMatch = /^([^\s:#-][^:]*):(?:\s+(.*))?$/.exec(line)
+    if (keyMatch) {
+      const value = (keyMatch[2] ?? '').trim()
+      entries.push({ key: keyMatch[1].trim(), parts: /^[|>][-+]?$/.test(value) || !value ? [] : [unquote(value)], list: false })
+      continue
+    }
+    const last = entries[entries.length - 1]
+    if (!last) continue
+    const item = /^-\s+(.*)$/.exec(trimmed)
+    if (item) last.list = true
+    last.parts.push(unquote(item ? item[1].trim() : trimmed))
+  }
+
+  const body = lines.slice(end + 1).join('\n')
+  if (entries.length === 0) return body
+  const meta = entries.map(({ key, parts, list }) => `**${key}**: ${parts.join(list ? ', ' : ' ')}`.trimEnd())
+  return `${meta.join('  \n')}\n\n---\n\n${body}`
+}
+
 function docViewHref(link: DocTarget, title: string): string {
   const query = new URLSearchParams({ path: link.path, title }).toString()
   return `/document-view?${query}${link.fragment ? `#${encodeURIComponent(link.fragment)}` : ''}`
@@ -65,7 +100,7 @@ export function renderMarkdownToSafeHtml(
   markdown: string,
   options?: { docPath: string; index?: string[] | null },
 ): string {
-  const html = marked.parse(markdown, { async: false })
+  const html = marked.parse(formatFrontmatter(markdown), { async: false })
   const doc = new DOMParser().parseFromString(DOMPurify.sanitize(html), 'text/html')
 
   const slug = createSlugger()
