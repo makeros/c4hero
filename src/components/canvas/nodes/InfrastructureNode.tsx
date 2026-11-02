@@ -3,6 +3,7 @@ import { type NodeProps } from '@xyflow/react'
 import type { InfrastructureNode as InfraNodeModel } from '@/types/model'
 import { Server } from 'lucide-react'
 import NodeHandles from './NodeHandles'
+import NodeTagChips from './NodeTagChips'
 import DocumentIndicator from '../DocumentIndicator'
 
 export interface InfrastructureNodeData {
@@ -67,6 +68,8 @@ function InfrastructureNode({ data }: NodeProps & { data: InfrastructureNodeData
           </span>
         ))}
       </div>
+
+      <NodeTagChips tags={infra.tags} />
 
       {infra.documents && infra.documents.length > 0 && (
         <div className="c4-node-footer">

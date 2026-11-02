@@ -6,6 +6,7 @@ import { ZoomIn, AlertTriangle, Lock } from 'lucide-react'
 import type { C4NodeData } from './types'
 import StatusDot from './StatusDot'
 import InlineName from './InlineName'
+import NodeTagChips from './NodeTagChips'
 import NodeHandles from './NodeHandles'
 import DocumentIndicator from '../DocumentIndicator'
 import ZoomViewsCard, { ZOOM_VIEWS_CARD_WIDTH } from './ZoomViewsCard'
@@ -218,6 +219,9 @@ export default function BaseC4Node({
           </span>
         ))}
       </div>
+
+      {/* Row 4: custom tags (hidden in compact mode) */}
+      {!isCompact && <NodeTagChips tags={element.tags} color={style?.color} />}
 
       {/* Footer: always-visible, left-aligned node affordances — drill into the
           child diagram and open linked documents. */}

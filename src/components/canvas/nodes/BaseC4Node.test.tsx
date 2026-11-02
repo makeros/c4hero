@@ -269,6 +269,25 @@ describe('BaseC4Node', () => {
     expect(screen.getByText('Handles payments').className).not.toContain('line-clamp')
     expect(screen.getByText('React')).toBeTruthy()
   })
+
+  it('renders custom tags as chips, skipping the implicit type tags', () => {
+    renderNode({ element: { tags: ['Element', 'Software System', 'Database', 'PCI', 'Legacy'] } })
+    expect(screen.getByText('#PCI')).toBeTruthy()
+    expect(screen.getByText('#Legacy')).toBeTruthy()
+    expect(screen.queryByText('#Element')).toBeNull()
+    expect(screen.queryByText('#Software System')).toBeNull()
+    expect(screen.queryByText('#Database')).toBeNull()
+  })
+
+  it('renders no tag row when the element has only implicit tags', () => {
+    const { node } = renderNode()
+    expect(node.querySelector('.c4-node-tags')).toBeNull()
+  })
+
+  it('hides tags in compact zoom', () => {
+    renderNode({ zoom: 0.3, element: { tags: ['Element', 'PCI'] } })
+    expect(screen.queryByText('#PCI')).toBeNull()
+  })
 })
 
 describe('BaseC4Node zoom button', () => {
