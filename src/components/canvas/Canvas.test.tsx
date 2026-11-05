@@ -174,6 +174,7 @@ beforeEach(() => {
   useWorkspaceStore.setState({
     canvasGuideOpen: false,
     multiSelectMode: false,
+    viewMode: false,
     focusElementId: null,
   })
   useSettingsStore.setState({
@@ -745,18 +746,76 @@ describe('Canvas rubber-band selection', () => {
   })
 })
 
-describe('Canvas read-only mode', () => {
-  afterEach(() => {
-    useWorkspaceStore.setState({ readOnly: false })
-  })
+const rfNode = (id: string) => document.querySelector(`.react-flow__node[data-id="${id}"]`)!
 
-  it('disables node dragging and connecting when readOnly is true, enables them otherwise', async () => {
+describe('Canvas view mode', () => {
+  it('blocks dragging nodes and groups, connecting and reconnecting while on', async () => {
     seed('cont')
-    useWorkspaceStore.setState({ readOnly: true })
+    useWorkspaceStore.setState({ viewMode: true })
     await renderCanvas()
     await screen.findByText('C1')
     expect(rfStore!.getState().nodesDraggable).toBe(false)
     expect(rfStore!.getState().nodesConnectable).toBe(false)
+    // Groups must not override the global flag with their own draggable: true.
+    expect(rfNode('c1').classList.contains('draggable')).toBe(false)
+    expect(rfNode('group-g1').classList.contains('draggable')).toBe(false)
+    // Without `nopan`, a drag that starts on a node pans the canvas instead.
+    expect(rfNode('c1').classList.contains('nopan')).toBe(false)
+    // No handle can start a connection; no edge offers reconnect anchors.
+    const handles = rfNode('c1').querySelectorAll('.react-flow__handle')
+    expect(handles.length).toBeGreaterThan(0)
+    handles.forEach((h) => expect(h.classList.contains('connectable')).toBe(false))
+    expect(document.querySelector('.react-flow__edgeupdater')).toBeNull()
+  })
+
+  it('restores dragging and connecting when turned off', async () => {
+    seed('cont')
+    useWorkspaceStore.setState({ viewMode: true })
+    await renderCanvas()
+    await screen.findByText('C1')
+    act(() => { useWorkspaceStore.getState().setViewMode(false) })
+    await waitFor(() => expect(rfStore!.getState().nodesDraggable).toBe(true))
+    expect(rfStore!.getState().nodesConnectable).toBe(true)
+    expect(rfNode('c1').classList.contains('draggable')).toBe(true)
+    expect(rfNode('group-g1').classList.contains('draggable')).toBe(true)
+    expect(rfNode('c1').querySelector('.react-flow__handle.connectable')).not.toBeNull()
+  })
+
+  it('still allows selecting an element by click', async () => {
+    seed('cont')
+    useWorkspaceStore.setState({ viewMode: true })
+    await renderCanvas()
+    await screen.findByText('C1')
+    act(() => { rfStore!.getState().addSelectedNodes(['c1']) })
+    await wait(200)
+    expect(useWorkspaceStore.getState().selectedElementIds).toEqual(['c1'])
+  })
+})
+
+describe('Canvas read-only mode', () => {
+  afterEach(() => {
+    useWorkspaceStore.setState({ readOnly: false, viewMode: false })
+  })
+
+  it('starts in view mode: node dragging and connecting are disabled', async () => {
+    seed('cont')
+    useWorkspaceStore.getState().setReadOnly(true)
+    expect(useWorkspaceStore.getState().viewMode).toBe(true)
+    await renderCanvas()
+    await screen.findByText('C1')
+    expect(rfStore!.getState().nodesDraggable).toBe(false)
+    expect(rfStore!.getState().nodesConnectable).toBe(false)
+  })
+
+  it('with view mode turned off, nodes can be dragged but relationships stay locked', async () => {
+    seed('cont')
+    useWorkspaceStore.getState().setReadOnly(true)
+    useWorkspaceStore.getState().setViewMode(false)
+    await renderCanvas()
+    await screen.findByText('C1')
+    expect(rfStore!.getState().nodesDraggable).toBe(true)
+    expect(rfStore!.getState().nodesConnectable).toBe(false)
+    expect(document.querySelector('.react-flow__edgeupdater')).toBeNull()
   })
 
   it('keeps node dragging and connecting enabled when readOnly is false', async () => {

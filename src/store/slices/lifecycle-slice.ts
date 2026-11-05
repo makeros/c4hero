@@ -29,7 +29,9 @@ export const createLifecycleSlice: StateCreator<
 
   setActiveWorkspaceFilename: (name) => set({ activeWorkspaceFilename: name }),
 
-  setReadOnly: (v) => set({ readOnly: v }),
+  // The read-only viewer starts in view mode (pan/zoom/select, no dragging);
+  // the editor starts with it off. Either way the user can toggle it after.
+  setReadOnly: (v) => set({ readOnly: v, viewMode: v }),
 
   revalidateScope: () => set((s) => {
     s.scopeViolations = s.workspace ? validateScope(s.workspace) : []

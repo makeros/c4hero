@@ -340,7 +340,9 @@ export function buildGroupNodes(
       // member by the same delta. The group's own position is then re-
       // derived from the updated members on the next overlay rebuild.
       // A locked view pins the overlays too (options.draggable === false).
-      draggable: options.draggable ?? true,
+      // Otherwise leave it unset rather than `true`: an explicit true would
+      // override ReactFlow's global nodesDraggable, which view mode turns off.
+      draggable: options.draggable === false ? false : undefined,
     })
   }
   return groupNodes

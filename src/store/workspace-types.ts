@@ -99,6 +99,12 @@ export interface WorkspaceState extends UndoState {
   snapToGrid: boolean
   multiSelectMode: boolean
   setMultiSelectMode: (on: boolean) => void
+  /** View mode: the canvas can still be panned, zoomed and clicked to select,
+   *  but nothing can be dragged — no moving nodes, groups or boundaries, no
+   *  drawing or reconnecting relationships. Off by default; `setReadOnly(true)`
+   *  turns it on so the locked viewer starts in it. The user can always toggle it. */
+  viewMode: boolean
+  setViewMode: (on: boolean) => void
 
   // Active filename for folder-based workspaces (e.g. 'bigbank.dsl')
   activeWorkspaceFilename: string | null

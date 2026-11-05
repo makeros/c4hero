@@ -16,6 +16,7 @@ import {
   Sparkles,
   Lock,
   LockOpen,
+  Eye,
 } from 'lucide-react'
 import { useAiSettingsStore, isAiReady } from '@/store/ai-settings'
 import { missingInfoGaps } from '@/lib/ai'
@@ -78,6 +79,8 @@ export default function FloatingToolRail() {
   const fitChromeSide = breakpoint === 'mobile' ? 'bottom' : 'left'
   const multiSelectMode = useWorkspaceStore((s) => s.multiSelectMode)
   const setMultiSelectMode = useWorkspaceStore((s) => s.setMultiSelectMode)
+  const viewMode = useWorkspaceStore((s) => s.viewMode)
+  const setViewMode = useWorkspaceStore((s) => s.setViewMode)
   const addPanelOpen = useWorkspaceStore((s) => s.addElementPanelOpen)
   const setAddPanelOpen = useWorkspaceStore((s) => s.setAddElementPanelOpen)
   const [arrangePanelOpen, setArrangePanelOpen] = useState(false)
@@ -364,6 +367,15 @@ export default function FloatingToolRail() {
       )}
 
       {/* Multi-select actions now live in the contextual MultiSelectBar */}
+
+      {/* View mode toggle — pan, zoom and select only; nothing can be dragged.
+          Shown in the read-only viewer too, where it starts switched on. */}
+      <RailBtn
+        icon={<Eye size={16} />}
+        label={viewMode ? 'View mode: ON (tap to turn off)' : 'View mode (pan and select only)'}
+        active={viewMode}
+        onClick={() => setViewMode(!viewMode)}
+      />
 
       {/* Multi-select mode toggle */}
       <RailBtn

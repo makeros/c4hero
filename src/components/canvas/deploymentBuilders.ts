@@ -151,7 +151,9 @@ export function buildDeploymentBoundaryNodes(workspace: Workspace, view: View, l
       // labels aren't covered.
       zIndex: BOUNDARY_Z + depth,
       selectable: false,
-      draggable: true,
+      // Unset, not `true`, so ReactFlow's global nodesDraggable (off in view
+      // mode) still governs it — an explicit true would override it.
+      draggable: undefined,
       focusable: false,
     })
   }

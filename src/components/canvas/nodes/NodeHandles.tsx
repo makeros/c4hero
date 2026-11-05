@@ -40,6 +40,10 @@ function getHandleStyle(side: Side, slot: string): React.CSSProperties {
 
 export default function NodeHandles() {
   const nodeId = useNodeId()
+  // ReactFlow's Handle defaults to connectable and ignores the global
+  // nodesConnectable flag unless told, so read it here. Off in view mode and
+  // the read-only viewer: no connection can start, and CSS hides the dots.
+  const connectable = useStore((s) => s.nodesConnectable)
 
   // Only subscribe to edges connected to this node (avoids O(N*E) re-renders).
   // Shallow-compare by IDs so the component doesn't re-render when unrelated edges change.
@@ -112,6 +116,7 @@ export default function NodeHandles() {
                 id={targetId}
                 className={targetClass}
                 style={getHandleStyle(side, slot)}
+                isConnectable={connectable}
                 isConnectableStart={false}
                 aria-hidden="true"
               />
@@ -121,6 +126,8 @@ export default function NodeHandles() {
                 id={sourceId}
                 className={sourceClass}
                 style={getHandleStyle(side, slot)}
+                isConnectable={connectable}
+                isConnectableStart={connectable}
                 aria-hidden="true"
               />
             </span>

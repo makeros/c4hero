@@ -203,6 +203,15 @@ export default function Canvas() {
   const layoutVersion = useWorkspaceStore((s) => s.layoutVersion)
   const canvasGuideOpen = useWorkspaceStore((s) => s.canvasGuideOpen)
   const readOnly = useWorkspaceStore((s) => s.readOnly)
+  const viewMode = useWorkspaceStore((s) => s.viewMode)
+  // View mode blocks every drag that changes the diagram: moving nodes (and,
+  // via the builders leaving `draggable` unset, groups and boundaries) plus
+  // drawing and reconnecting relationships. A non-draggable node also loses
+  // ReactFlow's `nopan` class, so a drag that starts on it pans the canvas.
+  // In the read-only viewer with view mode turned off, nodes can be moved but
+  // only locally — the store's readOnly guards drop the positions.
+  const nodesDraggable = !viewMode
+  const relationshipsEditable = !readOnly && !viewMode
   const setCanvasGuideOpen = useWorkspaceStore((s) => s.setCanvasGuideOpen)
 
   const highlightFilters = useMemo<HighlightFilters>(() => ({
@@ -1232,12 +1241,15 @@ export default function Canvas() {
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         onConnect={onConnect}
-        onReconnect={onReconnect}
+        // Every edge carries `reconnectable: true` (RF_DEFAULT_EDGE_OPTIONS),
+        // which overrides the global edgesReconnectable flag; ReactFlow only
+        // offers reconnection when onReconnect is set, so withhold it instead.
+        onReconnect={relationshipsEditable ? onReconnect : undefined}
         onPaneClick={onPaneClick}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        nodesDraggable={!readOnly}
-        nodesConnectable={!readOnly}
+        nodesDraggable={nodesDraggable}
+        nodesConnectable={relationshipsEditable}
         proOptions={RF_PRO_OPTIONS}
         minZoom={0.1}
         maxZoom={2}

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **View mode.** An eye icon on the left tool rail switches the canvas to
+  pan, zoom and click-to-select only: nodes, groups and deployment boundaries
+  can't be dragged, and relationships can't be drawn or reconnected; a drag
+  that starts on a node pans the canvas. Off by default in the editor, on by
+  default in the read-only viewer, and always toggleable.
+
 - **Agent terminal (dev server only).** `npm run dev -- --workspace <dir>
   --terminal` embeds a persistent shell in a left-docked panel, toggled from
   the command palette, so Claude Code or the `c4hero` CLI can run beside the

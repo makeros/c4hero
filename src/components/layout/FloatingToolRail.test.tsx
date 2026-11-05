@@ -58,6 +58,7 @@ beforeEach(() => {
     addElementPanelOpen: false,
     canvasSettingsOpen: false,
     multiSelectMode: false,
+    viewMode: false,
     aiPanelOpen: false,
     aiSettingsOpen: false,
     readOnly: false,
@@ -203,6 +204,17 @@ describe('FloatingToolRail', () => {
     expect(useWorkspaceStore.getState().multiSelectMode).toBe(false)
   })
 
+  it('toggles view mode, off by default', () => {
+    useWorkspaceStore.getState().loadWorkspace(makeWs())
+    render(<FloatingToolRail />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'View mode (pan and select only)' }))
+    expect(useWorkspaceStore.getState().viewMode).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'View mode: ON (tap to turn off)' }))
+    expect(useWorkspaceStore.getState().viewMode).toBe(false)
+  })
+
   it('Zoom to fit calls the viewport fitter', () => {
     useWorkspaceStore.getState().loadWorkspace(makeWs())
     render(<FloatingToolRail />)
@@ -247,6 +259,18 @@ describe('FloatingToolRail', () => {
       const multiSelectBtn = screen.getByRole('button', { name: 'Multi-select (tap multiple nodes)' })
       fireEvent.click(multiSelectBtn)
       expect(useWorkspaceStore.getState().multiSelectMode).toBe(true)
+    })
+
+    it('starts in view mode and still lets the user toggle it off and on', () => {
+      useWorkspaceStore.getState().loadWorkspace(makeWs())
+      useWorkspaceStore.getState().setReadOnly(true)
+      render(<FloatingToolRail />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'View mode: ON (tap to turn off)' }))
+      expect(useWorkspaceStore.getState().viewMode).toBe(false)
+
+      fireEvent.click(screen.getByRole('button', { name: 'View mode (pan and select only)' }))
+      expect(useWorkspaceStore.getState().viewMode).toBe(true)
     })
   })
 })

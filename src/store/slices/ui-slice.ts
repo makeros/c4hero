@@ -20,6 +20,7 @@ export type UiSlice = Pick<WorkspaceState,
   | 'presentationMode' | 'setPresentationMode'
   | 'minimapEnabled' | 'snapToGrid' | 'toggleMinimap' | 'toggleSnapToGrid'
   | 'multiSelectMode' | 'setMultiSelectMode'
+  | 'viewMode' | 'setViewMode'
   | 'toggleLeftPanel' | 'toggleRightPanel'
   | 'setLeftPanelOpen' | 'setRightPanelOpen'
   | 'setSearchOpen' | 'setCommandPaletteOpen'
@@ -63,6 +64,7 @@ export const createUiSlice: StateCreator<
   minimapEnabled: true,
   snapToGrid: false,
   multiSelectMode: false,
+  viewMode: false,
 
   toggleLeftPanel: () => set((s) => { s.leftPanelOpen = !s.leftPanelOpen }),
   toggleRightPanel: () => set((s) => { s.rightPanelOpen = !s.rightPanelOpen }),
@@ -132,6 +134,7 @@ export const createUiSlice: StateCreator<
   toggleMinimap: () => set((s) => { s.minimapEnabled = !s.minimapEnabled }),
   toggleSnapToGrid: () => set((s) => { s.snapToGrid = !s.snapToGrid }),
   setMultiSelectMode: (on) => set({ multiSelectMode: on }),
+  setViewMode: (on) => set({ viewMode: on }),
   setPresentationMode: (on) => set({ presentationMode: on }),
 
   confirmDelete: (payload, onConfirm) => set({

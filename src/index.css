@@ -1181,16 +1181,18 @@ body {
     transform: translateX(-50%) !important;
     flex-direction: row !important;
   }
+  /* Tight padding and separator margins keep the full row (AI button + six
+     44px tool buttons) inside a 375px-wide phone screen. */
   [data-canvas-chrome="tool-rail"] {
     flex-direction: row !important;
-    padding: 0 8px !important;
+    padding: 0 4px !important;
   }
   /* Rail separators flip from horizontal lines (between stacked buttons)
      to vertical lines (between row buttons) when the rail is horizontal. */
   [data-canvas-chrome="tool-rail"] .rail-sep {
     width: 1px !important;
     height: 20px !important;
-    margin: 0 6px !important;
+    margin: 0 3px !important;
   }
   /* Flyouts opened from the bottom-row tool rail must open UPWARD; the
      desktop default places them to the right of a vertical-rail button,
@@ -2388,6 +2390,13 @@ body {
 
 .c4-node:hover .c4-handle-hidden-extra {
   opacity: 0 !important;
+}
+
+/* View mode and the read-only viewer: relationships can't be drawn, so don't
+   show connection dots on hover, and let a drag on that spot pan the canvas. */
+.react-flow__handle.c4-handle:not(.connectable) {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 /* When React Flow v12 is in connecting mode, valid target handles get class .connectionindicator.

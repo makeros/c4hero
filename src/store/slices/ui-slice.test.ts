@@ -60,3 +60,24 @@ describe('ui-slice setBatchApplying readOnly guard', () => {
     expect(useWorkspaceStore.getState().batchApplying).toBe(false)
   })
 })
+
+describe('ui-slice view mode', () => {
+  beforeEach(() => {
+    useWorkspaceStore.getState().setReadOnly(false)
+  })
+
+  it('is off in the editor and on in the read-only viewer', () => {
+    expect(useWorkspaceStore.getState().viewMode).toBe(false)
+    useWorkspaceStore.getState().setReadOnly(true)
+    expect(useWorkspaceStore.getState().viewMode).toBe(true)
+  })
+
+  it('can be toggled regardless of readOnly', () => {
+    useWorkspaceStore.getState().setViewMode(true)
+    expect(useWorkspaceStore.getState().viewMode).toBe(true)
+    useWorkspaceStore.getState().setReadOnly(true)
+    useWorkspaceStore.getState().setViewMode(false)
+    expect(useWorkspaceStore.getState().viewMode).toBe(false)
+    expect(useWorkspaceStore.getState().readOnly).toBe(true)
+  })
+})
