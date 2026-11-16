@@ -13,6 +13,7 @@ import FloatingToolRail from '@/components/layout/FloatingToolRail'
 import FloatingViewsPanel from '@/components/layout/FloatingViewsPanel'
 import FloatingInspector from '@/components/layout/FloatingInspector'
 import DocumentsSidebar from '@/components/layout/DocumentsSidebar'
+import DynamicStepsSidebar from '@/components/layout/DynamicStepsSidebar'
 import FloatingBottomStrip from '@/components/layout/FloatingBottomStrip'
 import BottomHighlighterBar from '@/components/layout/highlighter/BottomHighlighterBar'
 import FloatingZoomHud from '@/components/layout/FloatingZoomHud'
@@ -128,6 +129,7 @@ export default function App() {
         <FloatingViewsPanel />
         <aside aria-label="Element inspector"><FloatingInspector /></aside>
         <DocumentsSidebar />
+        <DynamicStepsSidebar />
         {import.meta.env.DEV && AgentTerminalPanel && agentTerminalOpen && isAgentTerminalAvailable() && !presentationMode && (
           <Suspense fallback={null}><AgentTerminalPanel /></Suspense>
         )}

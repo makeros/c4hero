@@ -11,7 +11,7 @@ import { fitContentNodesToViewport } from '@/lib/fitViewport'
 import { parseWorkspaceDocument } from '@/lib/workspaceDocument'
 import { isCanvasRoute } from '@/lib/routes'
 import { announce } from '@/lib/announce'
-import { useSettingsStore } from '@/store/settings'
+import { toggleRightSidebar } from '@/store/settings'
 
 const log = createLogger('keyboard')
 
@@ -175,8 +175,7 @@ const GLOBAL_SHORTCUTS: Record<string, KeyHandler> = {
     // to canvas routes like 'i' — stays enabled in read-only.
     if (!store.workspace) return
     if (!isCanvasRoute(window.location.pathname)) return
-    const open = useSettingsStore.getState().documentsSidebarOpen
-    useSettingsStore.getState().update({ documentsSidebarOpen: !open })
+    toggleRightSidebar('documents')
   },
   'm': (store) => {
     if (store.workspace) store.setMultiSelectMode(!store.multiSelectMode)

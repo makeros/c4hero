@@ -37,6 +37,10 @@ export interface AppSettings {
   /** Width in px of the documents sidebar, clamped to
    *  [DOCUMENTS_SIDEBAR_MIN_WIDTH, DOCUMENTS_SIDEBAR_MAX_WIDTH]. */
   documentsSidebarWidth: number
+  /** Whether the dynamic-view steps sidebar is docked open on the right. It
+   *  only renders while a dynamic view is active, and is mutually exclusive
+   *  with the documents sidebar (see toggleRightSidebar). */
+  stepsSidebarOpen: boolean
   /** Whether the dev-only agent terminal is docked open on the left of the canvas. */
   agentTerminalOpen: boolean
   /** Width in px of the agent terminal, clamped to
@@ -64,6 +68,7 @@ const DEFAULTS: AppSettings = {
   globalLineStyle: undefined,
   documentsSidebarOpen: false,
   documentsSidebarWidth: DOCUMENTS_SIDEBAR_DEFAULT_WIDTH,
+  stepsSidebarOpen: false,
   agentTerminalOpen: false,
   agentTerminalWidth: AGENT_TERMINAL_DEFAULT_WIDTH,
 }
@@ -131,6 +136,7 @@ function normalizeSettings(value: unknown): AppSettings {
       : DEFAULTS.globalLineStyle,
     documentsSidebarOpen: readBoolean(source, 'documentsSidebarOpen', DEFAULTS.documentsSidebarOpen),
     documentsSidebarWidth: readDocumentsSidebarWidth(source),
+    stepsSidebarOpen: readBoolean(source, 'stepsSidebarOpen', DEFAULTS.stepsSidebarOpen),
     agentTerminalOpen: readBoolean(source, 'agentTerminalOpen', DEFAULTS.agentTerminalOpen),
     agentTerminalWidth: readAgentTerminalWidth(source),
   }
@@ -165,3 +171,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     persist(rest as AppSettings)
   },
 }))
+
+/** The docked sidebars on the right edge of the canvas. Only one is open at a
+ *  time: opening one closes the others, so they never stack or fight over the
+ *  `--docs-sidebar-w` canvas inset. Every toggle goes through here. */
+export type RightSidebar = 'documents' | 'steps'
+
+const RIGHT_SIDEBAR_KEYS: Record<RightSidebar, 'documentsSidebarOpen' | 'stepsSidebarOpen'> = {
+  documents: 'documentsSidebarOpen',
+  steps: 'stepsSidebarOpen',
+}
+
+export function toggleRightSidebar(which: RightSidebar, open?: boolean): void {
+  const state = useSettingsStore.getState()
+  const next = open ?? !state[RIGHT_SIDEBAR_KEYS[which]]
+  const patch: Partial<AppSettings> = {}
+  for (const name of Object.keys(RIGHT_SIDEBAR_KEYS) as RightSidebar[]) {
+    patch[RIGHT_SIDEBAR_KEYS[name]] = name === which ? next : false
+  }
+  state.update(patch)
+}

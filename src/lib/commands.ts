@@ -4,10 +4,10 @@ import {
   MousePointer, LayoutDashboard, Maximize2, ZoomIn, ZoomOut,
   LayoutGrid, Search, Save, Settings, Monitor,
   Presentation, FolderOpen, Image, FileCode, Copy, Plus,
-  Highlighter, MousePointerClick, RotateCcw, CircleHelp, Sparkles, Package, Shapes, FileText, SquareTerminal, TextCursorInput,
+  Highlighter, MousePointerClick, RotateCcw, CircleHelp, Sparkles, Package, Shapes, FileText, SquareTerminal, TextCursorInput, ListOrdered,
 } from 'lucide-react'
 import { useWorkspaceStore, getCreatableTypes, getActiveView, getAllViews, isFocalScopeElement } from '@/store/workspace'
-import { useSettingsStore } from '@/store/settings'
+import { useSettingsStore, toggleRightSidebar } from '@/store/settings'
 import { computeCascadeImpact } from '@/store/workspace-helpers'
 import { formatImpactSummary } from '@/lib/impactMessage'
 import { serializeDSL } from '@/lib/dsl'
@@ -292,10 +292,19 @@ export function getCommands(reactFlow: ReactFlowInstance | null): Command[] {
       icon: FileText,
       shortcut: 'D',
       keywords: ['documents', 'docs', 'sidebar', 'panel', 'links'],
-      execute: () => {
-        const open = useSettingsStore.getState().documentsSidebarOpen
-        useSettingsStore.getState().update({ documentsSidebarOpen: !open })
+      execute: () => toggleRightSidebar('documents'),
+    },
+    {
+      id: 'toggle-steps-sidebar',
+      label: 'Toggle Steps Sidebar',
+      category: 'view',
+      icon: ListOrdered,
+      keywords: ['steps', 'sequence', 'dynamic', 'interactions', 'sidebar', 'panel'],
+      when: () => {
+        const s = store()
+        return !!s.workspace && !!s.activeViewKey && getActiveView(s.workspace, s.activeViewKey)?.type === 'dynamic'
       },
+      execute: () => toggleRightSidebar('steps'),
     },
     // Dev-only: the terminal exists only in `npm run dev -- --terminal`.
     ...(import.meta.env.DEV

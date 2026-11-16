@@ -26,8 +26,9 @@ import {
   Sparkles,
   FileText,
   BookOpenText,
+  ListOrdered,
 } from 'lucide-react'
-import { useSettingsStore } from '@/store/settings'
+import { useSettingsStore, toggleRightSidebar } from '@/store/settings'
 import { countDocumentedItems } from '@/lib/documentIndex'
 
 import { listDSLFiles, readDSLFile, writeDSLFile, getCurrentDirHandle, slugifyName } from '@/lib/folderIO'
@@ -65,6 +66,11 @@ export default function FloatingTopPill() {
   const setIconListDialogOpen = useWorkspaceStore((s) => s.setIconListDialogOpen)
   const showUndoRedo = useSettingsStore((s) => s.showUndoRedo)
   const documentsSidebarOpen = useSettingsStore((s) => s.documentsSidebarOpen)
+  const stepsSidebarOpen = useSettingsStore((s) => s.stepsSidebarOpen)
+  const isDynamicView = useMemo(
+    () => !!workspace && !!activeViewKey && getAllViews(workspace).some((v) => v.key === activeViewKey && v.type === 'dynamic'),
+    [workspace, activeViewKey],
+  )
   const documentCount = useMemo(() => (workspace ? countDocumentedItems(workspace) : 0), [workspace])
   const reactFlow = useReactFlow()
 
@@ -492,6 +498,22 @@ export default function FloatingTopPill() {
               <BookOpenText size={15} />
             </a>
 
+            {/* Dynamic-view steps sidebar toggle — only offered on dynamic views */}
+            {isDynamicView && (
+              <button
+                className="btn-icon"
+                data-active={stepsSidebarOpen ? 'true' : undefined}
+                data-steps-toggle
+                style={{ width: 40, height: 44, borderRadius: 0, minWidth: 40, minHeight: 44 }}
+                title="Steps"
+                aria-label="Steps"
+                aria-pressed={stepsSidebarOpen}
+                onClick={() => toggleRightSidebar('steps')}
+              >
+                <ListOrdered size={15} />
+              </button>
+            )}
+
             {/* Documents sidebar toggle — last button, carries the pill's right-edge rounding */}
             <button
               className="btn-icon"
@@ -510,7 +532,7 @@ export default function FloatingTopPill() {
               title="Documents (D)"
               aria-label={documentCount > 0 ? `Documents (${documentCount})` : 'Documents'}
               aria-pressed={documentsSidebarOpen}
-              onClick={() => useSettingsStore.getState().update({ documentsSidebarOpen: !useSettingsStore.getState().documentsSidebarOpen })}
+              onClick={() => toggleRightSidebar('documents')}
             >
               <FileText size={15} />
               {documentCount > 0 && (
@@ -585,8 +607,16 @@ export default function FloatingTopPill() {
               icon={FileText}
               label={documentCount > 0 ? `Documents (${documentCount})` : 'Documents'}
               pressed={documentsSidebarOpen}
-              onClick={() => { setHamburgerOpen(false); useSettingsStore.getState().update({ documentsSidebarOpen: !useSettingsStore.getState().documentsSidebarOpen }) }}
+              onClick={() => { setHamburgerOpen(false); toggleRightSidebar('documents') }}
             />
+            {isDynamicView && (
+              <MenuItemRow
+                icon={ListOrdered}
+                label="Steps"
+                pressed={stepsSidebarOpen}
+                onClick={() => { setHamburgerOpen(false); toggleRightSidebar('steps') }}
+              />
+            )}
             <div style={{ borderTop: '1px solid var(--color-border)', margin: '4px 0' }} />
             <MenuItemRow
               icon={BookOpenText}

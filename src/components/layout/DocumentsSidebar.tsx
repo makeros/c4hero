@@ -91,14 +91,14 @@ export default function DocumentsSidebar() {
   // CSS variable lifecycle: set while open and docked (not mobile — the
   // mobile overlay is full-width and must not shrink the canvas underneath
   // it), removed whenever closed, unmounted, or on mobile.
+  // Only ever touches the variable it set itself: the steps sidebar shares
+  // this inset, and an unconditional remove here would clobber it when the
+  // two swap in the same commit.
   useEffect(() => {
+    if (!visible || isMobile) return undefined
     const root = document.documentElement
-    if (visible && !isMobile) {
-      root.style.setProperty(CSS_VAR, `${effectiveWidth}px`)
-      return () => { root.style.removeProperty(CSS_VAR) }
-    }
-    root.style.removeProperty(CSS_VAR)
-    return undefined
+    root.style.setProperty(CSS_VAR, `${effectiveWidth}px`)
+    return () => { root.style.removeProperty(CSS_VAR) }
   }, [visible, isMobile, effectiveWidth])
 
   // Pointer-drag resize state, kept in a ref (not React state) so a stray
