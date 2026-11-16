@@ -11,6 +11,7 @@ import { CENTER_SLOT, handleId, pickSlots, type Side } from './handleSlots'
 import { buildDeploymentLayoutClusters, buildDeploymentBoundaryNodes } from './deploymentBuilders'
 import { deploymentViewRelationships } from '@/lib/deployment'
 import { impliedViewRelationships } from '@/lib/impliedRelationships'
+import { stepEdgeId } from '@/lib/dynamicSteps'
 import type { ModelElement, ElementStyle, RelationshipStyle, View, Workspace } from '@/types/model'
 
 /** Build a tag → style index from the styles array (O(S) once, then O(1) lookups) */
@@ -567,7 +568,7 @@ export function buildEdges(
         rel,
         // Step-scoped by INDEX, not order: parallel-sequence branches can
         // legally repeat both the relationship and the order number.
-        edgeId: viewRel.order !== undefined ? `${rel.id}#${stepIndex}` : rel.id,
+        edgeId: viewRel.order !== undefined ? stepEdgeId(rel.id, stepIndex) : rel.id,
         sourceId,
         targetId,
         order: viewRel.order,

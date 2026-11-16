@@ -117,4 +117,61 @@ test.describe('Dynamic views', () => {
     await expect(workspace.page.getByText('Returns confirmation')).toBeVisible()
     await expect(workspace.page.getByText('Retries on timeout')).toBeVisible()
   })
+
+  test('clicking one step of a repeated relationship selects only that step', async ({ workspace }) => {
+    await workspace.parseAndLoad(DSL)
+    await workspace.setView('Checkout')
+    await workspace.page.waitForTimeout(600)
+
+    // Steps 1 and 4 both draw `spa -> api`: same relationship, distinct
+    // step-scoped edge ids (`relId#0`, `relId#3`).
+    const stepEdges = workspace.page.locator('.react-flow__edge[data-testid*="#"]')
+    await expect(stepEdges).toHaveCount(4)
+    const ids = await stepEdges.evaluateAll((els) => els.map((el) => el.getAttribute('data-testid') ?? ''))
+    const byRel = new Map<string, string[]>()
+    for (const id of ids) {
+      const rel = id.slice(0, id.lastIndexOf('#'))
+      byRel.set(rel, [...(byRel.get(rel) ?? []), id])
+    }
+    const repeated = [...byRel.values()].find((group) => group.length > 1)
+    expect(repeated).toBeTruthy()
+    const [first, second] = repeated!
+
+    const edge = (testId: string) => workspace.page.locator(`.react-flow__edge[data-testid="${testId}"]`)
+    await edge(second).locator('.react-flow__edge-interaction').dispatchEvent('click')
+    await expect(edge(second)).toHaveClass(/selected/)
+    await expect(edge(first)).not.toHaveClass(/selected/)
+
+    const kind = workspace.page.getByTestId('relationship-kind')
+    const stepDescription = workspace.page.getByLabel('Step description')
+    const orderOf = (testId: string) => Number(testId.slice(testId.lastIndexOf('#') + 1)) + 1
+    await expect(kind).toContainText(`Step ${orderOf(second)}`)
+    const secondText = await stepDescription.inputValue()
+
+    await edge(first).locator('.react-flow__edge-interaction').dispatchEvent('click')
+    await expect(edge(first)).toHaveClass(/selected/)
+    await expect(edge(second)).not.toHaveClass(/selected/)
+
+    // The inspector follows the clicked step, not just the shared relationship.
+    await expect(kind).toContainText(`Step ${orderOf(first)}`)
+    await expect(stepDescription).not.toHaveValue(secondText)
+    await expect(workspace.page.getByTestId('step-section')).toBeVisible()
+  })
+
+  test('editing a step description in the inspector changes only that step', async ({ workspace }) => {
+    await workspace.parseAndLoad(DSL)
+    await workspace.setView('Checkout')
+    await workspace.page.waitForTimeout(600)
+
+    const step4 = workspace.page.locator('.react-flow__edge[data-testid$="#3"]')
+    await step4.locator('.react-flow__edge-interaction').dispatchEvent('click')
+    const field = workspace.page.getByLabel('Step description')
+    await expect(field).toHaveValue('Retries on timeout')
+    await field.fill('Retries after 5s')
+    await field.press('Enter')
+
+    await expect(workspace.page.getByText('Retries after 5s')).toBeVisible()
+    await expect(workspace.page.getByText('Retries on timeout')).toHaveCount(0)
+    await expect(workspace.page.getByText('Submits order')).toBeVisible()
+  })
 })

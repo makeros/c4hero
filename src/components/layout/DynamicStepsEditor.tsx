@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useWorkspaceStore } from '@/store/workspace'
 import type { View } from '@/types/model'
-import { eligibleStepElements } from '@/lib/dynamicSteps'
+import { eligibleStepElements, stepEdgeId } from '@/lib/dynamicSteps'
 import { ArrowDown, ArrowUp, CornerUpLeft, Plus, Trash2 } from 'lucide-react'
 
 const iconButtonStyle: React.CSSProperties = {
@@ -108,7 +108,7 @@ export default function DynamicStepsEditor({ view }: { view: View }) {
                 {step.order}
               </span>
               <button
-                onClick={() => selectRelationship(step.id)}
+                onClick={() => selectRelationship(step.id, step.order !== undefined ? stepEdgeId(step.id, index) : undefined)}
                 title={stepDescription || label}
                 style={{
                   flex: 1,

@@ -12,6 +12,7 @@ import DeploymentElementProperties from './right-panel/DeploymentElementProperti
 import DocumentsTab from './right-panel/DocumentsTab'
 import IdChip from './right-panel/IdChip'
 import { relationshipRef } from '@/lib/itemRef'
+import { stepForEdge } from '@/lib/dynamicSteps'
 import { useAiProvider } from '@/store/ai-settings'
 import { suggestFieldValue, suggestTags } from '@/lib/ai'
 
@@ -526,10 +527,24 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
   const updateRelationship = useWorkspaceStore((s) => s.updateRelationship)
   const deleteRelationship = useWorkspaceStore((s) => s.deleteRelationship)
   const confirmDelete = useWorkspaceStore((s) => s.confirmDelete)
+  const activeViewKey = useWorkspaceStore((s) => s.activeViewKey)
+  const selectedEdgeId = useWorkspaceStore((s) => s.selectedEdgeId)
+  const updateStepDescription = useWorkspaceStore((s) => s.updateDynamicStepDescription)
+
+  // In a dynamic view several steps can map onto one model relationship
+  // (Structurizr matches a step to an existing relationship). The clicked
+  // edge identifies the step, which carries its own order, direction and
+  // description override — show those, and the shared relationship below.
+  const activeView = workspace && activeViewKey ? getActiveView(workspace, activeViewKey) : undefined
+  const stepSel = stepForEdge(activeView, relationship.id, selectedEdgeId)
+  const step = stepSel?.step
+  const sharedStepCount = step && activeView
+    ? activeView.relationships.filter((r) => r.id === relationship.id).length
+    : 0
 
   const elementMap = useMemo(() => workspace ? buildElementMap(workspace) : new Map(), [workspace])
-  const source = elementMap.get(relationship.sourceId)
-  const dest = elementMap.get(relationship.destinationId)
+  const source = elementMap.get(step?.sourceId ?? relationship.sourceId)
+  const dest = elementMap.get(step?.destinationId ?? relationship.destinationId)
   const safeUrl = relationship.url ? normalizeSafeExternalUrl(relationship.url) : null
   const relRef = relationshipRef(relationship, workspace?.model.relationships ?? [])
 
@@ -543,7 +558,9 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
             <ArrowRight size={12} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
             <span className="truncate max-w-[80px]">{dest?.name ?? '?'}</span>
           </div>
-          <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>Relationship</div>
+          <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }} data-testid="relationship-kind">
+            {step ? `Step ${step.order ?? stepSel!.index + 1}${step.response ? ' · response' : ''}` : 'Relationship'}
+          </div>
           <IdChip label={`${relationship.sourceId}->${relationship.destinationId}`} copyText={relRef} />
         </div>
         <div className="flex items-center gap-1">
@@ -563,8 +580,28 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {step && activeView && stepSel && (
+          <>
+            <div data-testid="step-section">
+              <FieldLabel>Step description</FieldLabel>
+              <EditableField
+                key={`${activeView.key}#${stepSel.index}`}
+                value={step.description ?? relationship.description ?? ''}
+                placeholder={relationship.description || 'Describe this interaction...'}
+                aria-label="Step description"
+                onCommit={(v) => updateStepDescription(activeView.key, stepSel.index, v)}
+              />
+              <div className="mt-1 text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                Applies to this step only. Clear it to fall back to the relationship description.
+              </div>
+            </div>
+            <div className="border-t pt-3 text-[10px] font-bold uppercase tracking-wider" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}>
+              Model relationship{sharedStepCount > 1 ? ` · shared by ${sharedStepCount} steps` : ''}
+            </div>
+          </>
+        )}
         <div>
-          <FieldLabel>Description</FieldLabel>
+          <FieldLabel>{step ? 'Relationship description' : 'Description'}</FieldLabel>
           <EditableField value={relationship.description ?? ''} placeholder="e.g. Makes API calls to..." aria-label="Description" onCommit={(v) => updateRelationship(relationship.id, { description: v || undefined })} />
         </div>
         <div>

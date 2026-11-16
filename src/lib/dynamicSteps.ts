@@ -17,3 +17,27 @@ export function eligibleStepElements(ws: Workspace, view: View): ModelElement[] 
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
+
+/** Canvas edge id for a dynamic step. Steps are keyed by INDEX, not order:
+ *  parallel branches can legally repeat both the relationship and the order
+ *  number, and several steps may share one model relationship. */
+export function stepEdgeId(relationshipId: string, stepIndex: number): string {
+  return `${relationshipId}#${stepIndex}`
+}
+
+/** The dynamic step a canvas edge id points at, or undefined when the edge is
+ *  not a step of `relationshipId` in `view` (a plain relationship edge, a
+ *  stale id, or a step that has since moved). */
+export function stepForEdge(
+  view: View | undefined,
+  relationshipId: string | null,
+  edgeId: string | null,
+): { index: number; step: View['relationships'][number] } | undefined {
+  if (!view || view.type !== 'dynamic' || !relationshipId || !edgeId) return undefined
+  const prefix = `${relationshipId}#`
+  if (!edgeId.startsWith(prefix)) return undefined
+  const index = Number(edgeId.slice(prefix.length))
+  if (!Number.isInteger(index)) return undefined
+  const step = view.relationships[index]
+  return step && step.id === relationshipId ? { index, step } : undefined
+}
