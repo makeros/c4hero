@@ -50,6 +50,11 @@ export interface WorkspaceState extends UndoState {
   // Selection
   selectedElementIds: string[]
   selectedRelationshipId: string | null
+  /** Canvas edge id of the clicked edge. A dynamic view can draw one
+   *  relationship as several step edges (`relId#index`); this pins the
+   *  highlight to the clicked step. Only honoured while its relationship is
+   *  still `selectedRelationshipId`. */
+  selectedEdgeId: string | null
   selectedGroupId: string | null
 
   // UI
@@ -148,7 +153,7 @@ export interface WorkspaceState extends UndoState {
 
   // Selection
   selectElements: (ids: string[]) => void
-  selectRelationship: (id: string) => void
+  selectRelationship: (id: string, edgeId?: string) => void
   selectGroup: (id: string | null) => void
   clearSelection: () => void
 

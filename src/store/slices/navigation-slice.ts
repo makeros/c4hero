@@ -213,6 +213,7 @@ export const createNavigationSlice: StateCreator<
       s.focusRelationshipId = null
     } else {
       s.selectedRelationshipId = target.id
+      s.selectedEdgeId = null
       s.selectedElementIds = []
       s.focusRelationshipId = target.id
       s.focusElementId = null

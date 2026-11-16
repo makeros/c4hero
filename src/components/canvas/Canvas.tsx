@@ -186,6 +186,7 @@ export default function Canvas() {
   const clearSelection = useWorkspaceStore((s) => s.clearSelection)
   const storeSelectedElementIds = useWorkspaceStore((s) => s.selectedElementIds)
   const storeSelectedRelationshipId = useWorkspaceStore((s) => s.selectedRelationshipId)
+  const storeSelectedEdgeId = useWorkspaceStore((s) => s.selectedEdgeId)
   const storeSelectedGroupId = useWorkspaceStore((s) => s.selectedGroupId)
   const updateNodePosition = useWorkspaceStore((s) => s.updateNodePosition)
   const updateNodePositions = useWorkspaceStore((s) => s.updateNodePositions)
@@ -663,20 +664,26 @@ export default function Canvas() {
       return changed ? next : prev
     })
     setEdges((prev) => {
+      const relIdOf = (e: Edge) => (e.data as { relationship?: { id: string } } | undefined)?.relationship?.id ?? e.id
+      // A clicked edge pins the highlight to that one edge: dynamic step edges
+      // carry step-scoped ids (`relId#index`), so several steps can share a
+      // relationship and must still be selectable one at a time. Selections
+      // made without a clicked edge (inspector, search, navigation) fall back
+      // to matching every edge of the relationship.
+      const pinnedEdge = storeSelectedEdgeId !== null
+        && prev.some((e) => e.id === storeSelectedEdgeId && relIdOf(e) === storeSelectedRelationshipId)
       let changed = false
       const next = prev.map((e) => {
-        // Match on the backing relationship, not the edge id: dynamic step
-        // edges carry step-scoped ids (`relId#index`), and every step of the
-        // selected relationship should show the emphasis.
-        const relId = (e.data as { relationship?: { id: string } } | undefined)?.relationship?.id ?? e.id
-        const shouldBeSelected = relId === storeSelectedRelationshipId
+        const shouldBeSelected = pinnedEdge
+          ? e.id === storeSelectedEdgeId
+          : relIdOf(e) === storeSelectedRelationshipId
         if (!!e.selected === shouldBeSelected) return e
         changed = true
         return { ...e, selected: shouldBeSelected }
       })
       return changed ? next : prev
     })
-  }, [storeSelectedElementIds, storeSelectedRelationshipId, storeSelectedGroupId, setNodes, setEdges])
+  }, [storeSelectedElementIds, storeSelectedRelationshipId, storeSelectedEdgeId, storeSelectedGroupId, setNodes, setEdges])
 
   const handleNodesChange = useCallback((changes: Parameters<typeof onNodesChange>[0]) => {
     onNodesChange(changes)
@@ -996,7 +1003,7 @@ export default function Canvas() {
         }, 120)
       } else if (selectedEdges.length > 0) {
         const edgeData = selectedEdges[0].data as { relationship?: { id: string } } | undefined
-        if (edgeData?.relationship) selectRelationship(edgeData.relationship.id)
+        if (edgeData?.relationship) selectRelationship(edgeData.relationship.id, selectedEdges[0].id)
       }
       // Do NOT clear selection here — clicking inspector inputs causes React Flow
       // to report empty selection. Clearing is handled by onPaneClick instead.

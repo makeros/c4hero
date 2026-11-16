@@ -5,7 +5,7 @@ import type { WorkspaceState } from '../workspace-types'
  *  Highlighter panel. The assistant lives in the bottom-left dock and is
  *  independent of the inspector, so selecting no longer closes it. */
 export type SelectionSlice = Pick<WorkspaceState,
-  | 'selectedElementIds' | 'selectedRelationshipId' | 'selectedGroupId'
+  | 'selectedElementIds' | 'selectedRelationshipId' | 'selectedEdgeId' | 'selectedGroupId'
   | 'selectElements' | 'selectRelationship' | 'selectGroup' | 'clearSelection'
 >
 
@@ -17,6 +17,7 @@ export const createSelectionSlice: StateCreator<
 > = (set) => ({
   selectedElementIds: [],
   selectedRelationshipId: null,
+  selectedEdgeId: null,
   selectedGroupId: null,
 
   selectElements: (ids) => set((s) => {
@@ -25,8 +26,9 @@ export const createSelectionSlice: StateCreator<
     s.selectedGroupId = null
     if (ids.length > 0) s.highlighterOpenFacet = null
   }),
-  selectRelationship: (id) => set((s) => {
+  selectRelationship: (id, edgeId) => set((s) => {
     s.selectedRelationshipId = id
+    s.selectedEdgeId = edgeId ?? null
     s.selectedElementIds = []
     s.selectedGroupId = null
     if (id) s.highlighterOpenFacet = null
@@ -37,5 +39,5 @@ export const createSelectionSlice: StateCreator<
     s.selectedRelationshipId = null
     if (id) s.highlighterOpenFacet = null
   }),
-  clearSelection: () => set({ selectedElementIds: [], selectedRelationshipId: null, selectedGroupId: null }),
+  clearSelection: () => set({ selectedElementIds: [], selectedRelationshipId: null, selectedEdgeId: null, selectedGroupId: null }),
 })

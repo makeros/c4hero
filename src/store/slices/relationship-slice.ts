@@ -84,6 +84,7 @@ export const createRelationshipSlice: StateCreator<
         }
       }
       s.selectedRelationshipId = id
+      s.selectedEdgeId = null
       s.selectedElementIds = []
       s.selectedGroupId = null
       // Match the add-node methods: opening the inspector for the new
