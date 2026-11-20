@@ -9,6 +9,7 @@ import {
   Check,
   Copy,
 } from 'lucide-react'
+import IdChip from './right-panel/IdChip'
 
 const VIEW_TYPE_LABELS: Record<string, string> = {
   systemLandscape: 'System Landscape',
@@ -196,12 +197,19 @@ export function ViewSwitcherPanel({ onClose, onShowCreateView, readOnly }: { onC
                         style={{ flex: 1, fontSize: 'var(--text-base)', background: 'var(--color-surface-2)', border: '1px solid var(--color-accent)', borderRadius: 'var(--radius-sm)', padding: '4px 8px', color: 'var(--color-text-primary)', outline: 'none', minWidth: 0, margin: '4px 0' }}
                       />
                     ) : (
-                      <button
-                        onClick={() => { setActiveView(v.key); onClose(); setRenamingViewKey(null) }}
-                        style={{ flex: 1, textAlign: 'left', padding: '10px 0', fontSize: 'var(--text-base)', fontWeight: isActive ? 600 : 400, color: isActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', background: 'transparent', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, border: 'none' }}
-                      >
-                        {v.title ?? v.key}
-                      </button>
+                      // Title on top, the view key as a copyable chip under it —
+                      // the same affordance the inspector gives elements, so a
+                      // view can be referenced in an agent prompt or CLI command
+                      // without switching to it first.
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '8px 0' }}>
+                        <button
+                          onClick={() => { setActiveView(v.key); onClose(); setRenamingViewKey(null) }}
+                          style={{ width: '100%', textAlign: 'left', padding: 0, fontSize: 'var(--text-base)', fontWeight: isActive ? 600 : 400, color: isActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', background: 'transparent', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, border: 'none' }}
+                        >
+                          {v.title ?? v.key}
+                        </button>
+                        <IdChip label={v.key} />
+                      </div>
                     )}
 
                     {/* Actions */}

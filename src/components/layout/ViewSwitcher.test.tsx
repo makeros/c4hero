@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useWorkspaceStore, getAllViews } from '@/store/workspace'
 import type { Workspace, View } from '@/types/model'
 import ViewSwitcher, { ViewSwitcherPanel, VIEW_TYPE_LABELS, LEVEL_BADGE } from './ViewSwitcher'
@@ -90,6 +91,25 @@ describe('ViewSwitcherPanel', () => {
     expect(screen.getByText('Second Map')).toBeTruthy()
     expect(screen.getByText('API Context')).toBeTruthy()
     expect(screen.getByText(LEVEL_BADGE.systemContext)).toBeTruthy()
+  })
+
+  it('copies a view key from its chip without switching to the view', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    useWorkspaceStore.getState().loadWorkspace(makeWs())
+    const onClose = vi.fn()
+    render(<ViewSwitcherPanel onClose={onClose} onShowCreateView={noop} />)
+    await userEvent.click(screen.getByLabelText('Copy identifier ctx'))
+    expect(writeText).toHaveBeenCalledWith('ctx')
+    expect(useWorkspaceStore.getState().activeViewKey).toBe('overview')
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('shows the view key chip in read-only mode', () => {
+    useWorkspaceStore.getState().loadWorkspace(makeWs())
+    render(<ViewSwitcherPanel onClose={noop} onShowCreateView={noop} readOnly />)
+    expect(screen.getByLabelText('Copy identifier overview')).toBeTruthy()
+    expect(screen.queryByLabelText('Rename view Overview')).toBeNull()
   })
 
   it('activates a view on click and closes the panel', () => {
