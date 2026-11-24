@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useWorkspaceStore } from '@/store/workspace'
 import type { Workspace } from '@/types/model'
 import RightPanel from './RightPanel'
+import { useSettingsStore } from '@/store/settings'
+import { parseDSL } from '@/lib/dsl'
 
 vi.mock('lucide-react', () => ({
   X: () => null,
@@ -495,5 +497,49 @@ describe('RightPanel — readOnly', () => {
     expect(screen.queryByLabelText('Delete group')).toBeNull()
     expect(screen.queryByLabelText(/remove .* from group/i)).toBeNull()
     expect(screen.queryByPlaceholderText('Search elements...')).toBeNull()
+  })
+})
+
+describe('RightPanel — edge route on a sequence view', () => {
+  const DSL = `workspace {
+  model {
+    alice = person "Alice"
+    api = softwareSystem "API"
+    alice -> api "uses"
+  }
+  views {
+    dynamic * "Flow" {
+      alice -> api "uses"
+    }
+  }
+}`
+
+  afterEach(() => {
+    useSettingsStore.setState({ globalLineStyle: undefined })
+  })
+
+  it('offers route editing in diagram mode but not in sequence mode', () => {
+    const { workspace, errors } = parseDSL(DSL)
+    expect(errors).toHaveLength(0)
+    const store = useWorkspaceStore.getState()
+    store.setReadOnly(false)
+    store.loadWorkspace(workspace)
+    store.setActiveView('Flow')
+    useSettingsStore.setState({ globalLineStyle: 'Orthogonal' })
+    const view = useWorkspaceStore.getState().workspace!.views.dynamicViews![0]
+    const relId = view.relationships[0].id
+    const edgeId = `${relId}#0`
+    store.setEdgeRoute('Flow', edgeId, 0.2)
+    store.selectRelationship(relId, edgeId)
+
+    const { unmount } = render(<RightPanel />)
+    expect(screen.getByTestId('edge-route')).toBeTruthy()
+    expect(screen.getByText('Reset route')).toBeTruthy()
+    unmount()
+
+    act(() => { useWorkspaceStore.getState().setViewRenderAs('Flow', 'sequence') })
+    render(<RightPanel />)
+    expect(screen.queryByTestId('edge-route')).toBeNull()
+    expect(screen.queryByText('Reset route')).toBeNull()
   })
 })

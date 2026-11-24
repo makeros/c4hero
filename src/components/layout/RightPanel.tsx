@@ -12,7 +12,7 @@ import DeploymentElementProperties from './right-panel/DeploymentElementProperti
 import DocumentsTab from './right-panel/DocumentsTab'
 import IdChip from './right-panel/IdChip'
 import { relationshipRef } from '@/lib/itemRef'
-import { stepForEdge } from '@/lib/dynamicSteps'
+import { stepForEdge, isSequenceView } from '@/lib/dynamicSteps'
 import { useSettingsStore } from '@/store/settings'
 import { useAiProvider } from '@/store/ai-settings'
 import { suggestFieldValue, suggestTags } from '@/lib/ai'
@@ -546,7 +546,9 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
   // relationship's own edge when it was selected some other way.
   const routeEdgeId = selectedEdgeId ?? relationship.id
   const hasCustomRoute = activeView?.edgeRoutes?.[routeEdgeId] !== undefined
-  const routeEditable = !readOnly && !viewMode && activeView?.locked !== true
+  // A sequence view draws messages, not routed lines, so it has no route to
+  // edit or reset there.
+  const routeEditable = !readOnly && !viewMode && activeView?.locked !== true && !isSequenceView(activeView)
   const drawnOrthogonal = (globalLineStyle ?? relationship.lineStyle) === 'Orthogonal'
   const sharedStepCount = step && activeView
     ? activeView.relationships.filter((r) => r.id === relationship.id).length
