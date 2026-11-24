@@ -1034,6 +1034,13 @@ describe('Canvas sequence view', () => {
     const { key } = seedSequence()
     await renderCanvas()
     await screen.findByText('Customer')
+    // Let the view's first auto-fit land: its animated move-ends would
+    // otherwise overwrite the viewport set below.
+    await waitFor(() => {
+      const fitted = loadViewport('T', `${key}::sequence`)
+      expect(fitted).not.toBeNull()
+      expect(fitted).not.toMatchObject({ x: 0, y: 0, zoom: 1 })
+    })
     await act(async () => { rf!.setViewport({ x: 9, y: 8, zoom: 1.5 }) })
     await waitFor(() => {
       expect(loadViewport('T', `${key}::sequence`)).toMatchObject({ x: 9, y: 8, zoom: 1.5 })
