@@ -2,6 +2,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 import { useWorkspaceStore, getAllViews } from '@/store/workspace'
 import { useSettingsStore } from '@/store/settings'
 import type { Workspace } from '@/types/model'
+import { parseDSL } from '@/lib/dsl'
 import FloatingTopPill from './FloatingTopPill'
 
 vi.mock('@xyflow/react', () => ({
@@ -38,6 +39,33 @@ function makeWs(): Workspace {
       configuration: { styles: { elements: [], relationships: [] } },
     },
   }
+}
+
+
+const SEQ_DSL = `workspace {
+  model {
+    user = person "User"
+    sys = softwareSystem "Sys" {
+      web = container "Web"
+      api = container "Api"
+    }
+    user -> web "Opens app"
+    web -> api "Calls"
+  }
+  views {
+    container sys "Containers" { include * }
+    dynamic sys "Flow" {
+      user -> web "Opens app"
+      web -> api "Calls"
+    }
+  }
+}`
+
+function loadSeq() {
+  const { workspace, errors } = parseDSL(SEQ_DSL)
+  expect(errors).toHaveLength(0)
+  useWorkspaceStore.getState().loadWorkspace(workspace)
+  return { dynKey: workspace.views.dynamicViews[0].key, containerKey: workspace.views.containerViews[0].key }
 }
 
 beforeEach(() => {
@@ -244,6 +272,66 @@ describe('FloatingTopPill', () => {
       fireEvent.click(screen.getByText('C4 cheat sheet'))
       expect(open).toHaveBeenCalledWith('/cheat-sheet', '_blank', 'noopener,noreferrer')
       expect(screen.queryByRole('menu')).toBeNull()
+    })
+  })
+
+  describe('sequence-diagram toggle', () => {
+    const toggle = (c: HTMLElement) => c.querySelector('[data-sequence-toggle]') as HTMLButtonElement | null
+
+    it('is absent on a non-dynamic view and present on a dynamic one', () => {
+      const { containerKey, dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(containerKey)
+      const { container } = render(<FloatingTopPill />)
+      expect(toggle(container)).toBeNull()
+      act(() => useWorkspaceStore.getState().setActiveView(dynKey))
+      expect(toggle(container)).not.toBeNull()
+    })
+
+    it('click flips renderAs and aria-pressed follows it', () => {
+      const { dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(dynKey)
+      const { container } = render(<FloatingTopPill />)
+      const view = () => useWorkspaceStore.getState().workspace!.views.dynamicViews[0]
+      expect(toggle(container)!.getAttribute('aria-pressed')).toBe('false')
+      expect(toggle(container)!.getAttribute('title')).toBe('Show as sequence diagram')
+
+      fireEvent.click(toggle(container)!)
+      expect(view().renderAs).toBe('sequence')
+      expect(toggle(container)!.getAttribute('aria-pressed')).toBe('true')
+      expect(toggle(container)!.getAttribute('data-active')).toBe('true')
+      expect(toggle(container)!.getAttribute('title')).toBe('Show as diagram')
+
+      fireEvent.click(toggle(container)!)
+      expect(view().renderAs).toBeUndefined()
+      expect(toggle(container)!.getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('is offered and works in read-only mode', () => {
+      const { dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(dynKey)
+      useWorkspaceStore.setState({ readOnly: true })
+      const { container } = render(<FloatingTopPill />)
+      fireEvent.click(toggle(container)!)
+      expect(useWorkspaceStore.getState().workspace!.views.dynamicViews[0].renderAs).toBe('sequence')
+    })
+
+    it('has no mobile menu row on a non-dynamic view', () => {
+      setMobile(true)
+      const { containerKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(containerKey)
+      render(<FloatingTopPill />)
+      fireEvent.click(screen.getByLabelText('More actions'))
+      expect(screen.queryByText('Show as sequence diagram')).toBeNull()
+    })
+
+    it('has a matching mobile menu row on a dynamic view that flips renderAs', () => {
+      setMobile(true)
+      const { dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(dynKey)
+      render(<FloatingTopPill />)
+      fireEvent.click(screen.getByLabelText('More actions'))
+      fireEvent.click(screen.getByText('Show as sequence diagram'))
+      expect(useWorkspaceStore.getState().workspace!.views.dynamicViews[0].renderAs).toBe('sequence')
     })
   })
 })

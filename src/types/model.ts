@@ -208,6 +208,13 @@ export interface View {
    *  locks stay independent underneath, so unlocking the view restores them.
    *  A c4hero concept persisted in the sidecar, not the DSL. */
   locked?: boolean
+  /** Dynamic views: how the canvas draws the steps. Absent = 'diagram'.
+   *  A c4hero concept persisted in the sidecar, not the DSL. */
+  renderAs?: 'diagram' | 'sequence'
+  /** Dynamic views drawn as a sequence: the user's left-to-right lifeline order
+   *  (element ids). Participants not listed follow in first-appearance order;
+   *  ids no longer in the view are ignored. Sidecar-persisted. */
+  sequenceOrder?: string[]
   title?: string
   description?: string
   softwareSystemId?: string

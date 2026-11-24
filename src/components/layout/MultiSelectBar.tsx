@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useReactFlow } from '@xyflow/react'
+import { isSequenceView } from '@/lib/dynamicSteps'
 import { useWorkspaceStore, isFocalScopeElement, getActiveView, buildRelationshipMap } from '@/store/workspace'
 import { computeCascadeImpact } from '@/store/workspace-helpers'
 import { formatImpactSummary } from '@/lib/impactMessage'
@@ -78,6 +79,7 @@ export default function MultiSelectBar() {
   const [alignOpen, setAlignOpen] = useState(false)
   const [primaryPointerDown, setPrimaryPointerDown] = useState(false)
   const count = selectedElementIds.length
+  const sequenceMode = isSequenceView(workspace && activeViewKey ? getActiveView(workspace, activeViewKey) : undefined)
 
   const lockedIds = useMemo(() => {
     if (!workspace || !activeViewKey || selectedElementIds.length === 0) return new Set<string>()
@@ -432,7 +434,10 @@ export default function MultiSelectBar() {
             group in read-only mode — only the selection count badge above remains. */}
         {!readOnly && (
           <>
-            {/* Align dropdown */}
+            {/* Align dropdown — hidden in sequence view, where participant
+                columns come from sequenceOrder, not x/y positions. */}
+            {!sequenceMode && (
+            <>
             <div style={{ position: 'relative', height: '100%', flexShrink: 0 }}>
               <button className="hover-lift" style={{ ...btnStyle, paddingRight: 8 }} onClick={() => setAlignOpen(o => !o)} title="Align elements">
                 <AlignCenterVertical size={14} />
@@ -483,6 +488,8 @@ export default function MultiSelectBar() {
             </div>
 
             {sep}
+            </>
+            )}
 
             {/* Lock / unlock */}
             <button

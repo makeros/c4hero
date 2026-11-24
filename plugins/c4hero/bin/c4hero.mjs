@@ -1915,6 +1915,7 @@ function renameElementId(ws, oldId, newId) {
 		if (view.softwareSystemId) view.softwareSystemId = swap(view.softwareSystemId);
 		if (view.containerId) view.containerId = swap(view.containerId);
 		for (const el of view.elements) el.id = swap(el.id);
+		if (view.sequenceOrder) view.sequenceOrder = view.sequenceOrder.map(swap);
 		for (const step of view.relationships) {
 			if (step.sourceId) step.sourceId = swap(step.sourceId);
 			if (step.destinationId) step.destinationId = swap(step.destinationId);
@@ -1945,9 +1946,12 @@ function rekeySidecar(sidecar, renames, removed) {
 		for (const [key, view] of Object.entries(sidecar.views)) {
 			const entry = {};
 			if (view.locked) entry.locked = view.locked;
+			if (view.renderAs) entry.renderAs = view.renderAs;
+			const order = view.sequenceOrder?.filter((id) => !removed.has(id)).map((id) => renames.get(id) ?? id);
+			if (order && order.length > 0) entry.sequenceOrder = order;
 			const viewElements = rekeyRecord(view.elements, renames, removed);
 			if (viewElements) entry.elements = viewElements;
-			if (entry.locked || entry.elements) views[key] = entry;
+			if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements) views[key] = entry;
 		}
 		if (Object.keys(views).length > 0) out.views = views;
 	}
@@ -2298,6 +2302,7 @@ var createUiSlice = (set, get) => ({
 	minimapEnabled: true,
 	snapToGrid: false,
 	multiSelectMode: false,
+	viewMode: false,
 	toggleLeftPanel: () => set((s) => {
 		s.leftPanelOpen = !s.leftPanelOpen;
 	}),
@@ -2394,6 +2399,7 @@ var createUiSlice = (set, get) => ({
 		s.snapToGrid = !s.snapToGrid;
 	}),
 	setMultiSelectMode: (on) => set({ multiSelectMode: on }),
+	setViewMode: (on) => set({ viewMode: on }),
 	setPresentationMode: (on) => set({ presentationMode: on }),
 	confirmDelete: (payload, onConfirm) => set({ pendingDelete: typeof payload === "string" ? {
 		message: payload,
@@ -2410,6 +2416,7 @@ var createUiSlice = (set, get) => ({
 var createSelectionSlice = (set) => ({
 	selectedElementIds: [],
 	selectedRelationshipId: null,
+	selectedEdgeId: null,
 	selectedGroupId: null,
 	selectElements: (ids) => set((s) => {
 		s.selectedElementIds = ids;
@@ -2417,8 +2424,9 @@ var createSelectionSlice = (set) => ({
 		s.selectedGroupId = null;
 		if (ids.length > 0) s.highlighterOpenFacet = null;
 	}),
-	selectRelationship: (id) => set((s) => {
+	selectRelationship: (id, edgeId) => set((s) => {
 		s.selectedRelationshipId = id;
+		s.selectedEdgeId = edgeId ?? null;
 		s.selectedElementIds = [];
 		s.selectedGroupId = null;
 		if (id) s.highlighterOpenFacet = null;
@@ -2432,6 +2440,7 @@ var createSelectionSlice = (set) => ({
 	clearSelection: () => set({
 		selectedElementIds: [],
 		selectedRelationshipId: null,
+		selectedEdgeId: null,
 		selectedGroupId: null
 	})
 });
@@ -2647,6 +2656,7 @@ var createNavigationSlice = (set, get) => ({
 			s.focusRelationshipId = null;
 		} else {
 			s.selectedRelationshipId = target.id;
+			s.selectedEdgeId = null;
 			s.selectedElementIds = [];
 			s.focusRelationshipId = target.id;
 			s.focusElementId = null;
@@ -3062,6 +3072,7 @@ var createRelationshipSlice = (set, get) => ({
 				}
 			}
 			s.selectedRelationshipId = id;
+			s.selectedEdgeId = null;
 			s.selectedElementIds = [];
 			s.selectedGroupId = null;
 			if (!s.batchApplying && !s.aiPanelBusy) closeAiSurfaces(s);
@@ -3166,6 +3177,25 @@ var createRelationshipSlice = (set, get) => ({
 	})
 });
 //#endregion
+//#region src/lib/dynamicSteps.ts
+/** Elements a dynamic view's steps may connect, mirroring what the real
+*  Structurizr parser accepts (verified against CLI v2025.11.09):
+*  unscoped — people and software systems only; system-scoped — plus
+*  containers; container-scoped — plus the scoped container's components. */
+function eligibleStepElements(ws, view) {
+	const out = [...ws.model.people, ...ws.model.softwareSystems];
+	if (view.softwareSystemId || view.containerId) for (const system of ws.model.softwareSystems) out.push(...system.containers);
+	if (view.containerId) {
+		const scoped = ws.model.softwareSystems.flatMap((s) => s.containers).find((c) => c.id === view.containerId);
+		out.push(...scoped?.components ?? []);
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** True for a dynamic view the user chose to draw as a sequence diagram. */
+function isSequenceView(view) {
+	return view?.type === "dynamic" && view.renderAs === "sequence";
+}
+//#endregion
 //#region src/store/slices/view-slice.ts
 /** Drop the saved positions a full re-layout is meant to discard, leaving
 *  locked elements exactly where the user put them. Exported so tests can
@@ -3263,6 +3293,7 @@ var createViewSlice = (set, get) => ({
 		for (const key of VIEW_ARRAY_KEYS) {
 			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
 			if (!view) continue;
+			if (isSequenceView(view)) return;
 			if (view.locked) return;
 			const el = view.elements.find((e) => e.id === nodeId);
 			if (!el) return;
@@ -3280,6 +3311,7 @@ var createViewSlice = (set, get) => ({
 		for (const key of VIEW_ARRAY_KEYS) {
 			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
 			if (!view) continue;
+			if (isSequenceView(view)) return;
 			if (view.locked) return;
 			for (const el of view.elements) {
 				if (el.locked) continue;
@@ -3358,7 +3390,7 @@ var createViewSlice = (set, get) => ({
 		if (!s.workspace) return;
 		const view = findViewHelper(s.workspace, viewKey);
 		if (!view) return;
-		if (view.locked) return;
+		if (view.locked || isSequenceView(view)) return;
 		pushUndoSnapshot(s);
 		view.autoLayout = {
 			...view.autoLayout,
@@ -3372,7 +3404,7 @@ var createViewSlice = (set, get) => ({
 		if (!s.workspace) return;
 		const view = findViewHelper(s.workspace, viewKey);
 		if (!view) return;
-		if (view.locked) return;
+		if (view.locked || isSequenceView(view)) return;
 		pushUndoSnapshot(s);
 		clearUnlockedPositions(view);
 		if (direction) view.autoLayout = {
@@ -3404,6 +3436,24 @@ var createViewSlice = (set, get) => ({
 		pushUndoSnapshot(s);
 		view.locked = locked || void 0;
 	}),
+	setViewRenderAs: (viewKey, renderAs) => set((s) => {
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		if ((view.renderAs ?? "diagram") === renderAs) return;
+		if (!s.readOnly) pushUndoSnapshot(s);
+		view.renderAs = renderAs === "diagram" ? void 0 : renderAs;
+	}),
+	setSequenceOrder: (viewKey, elementIds) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic" || view.locked) return;
+		const prev = view.sequenceOrder;
+		if (prev && prev.length === elementIds.length && prev.every((id, i) => id === elementIds[i])) return;
+		pushUndoSnapshot(s);
+		view.sequenceOrder = [...elementIds];
+	}),
 	unlockAllInView: (viewKey) => set((s) => {
 		if (s.readOnly) return;
 		if (!s.workspace) return;
@@ -3432,6 +3482,7 @@ var BUILTIN_TAGS = /* @__PURE__ */ new Set([
 	"Relationship",
 	"Database"
 ]);
+[...BUILTIN_TAGS];
 //#endregion
 //#region src/store/slices/tag-style-slice.ts
 var createTagStyleSlice = (set) => ({
@@ -3621,7 +3672,10 @@ var createLifecycleSlice = (set, get) => ({
 	activeWorkspaceFilename: null,
 	readOnly: false,
 	setActiveWorkspaceFilename: (name) => set({ activeWorkspaceFilename: name }),
-	setReadOnly: (v) => set({ readOnly: v }),
+	setReadOnly: (v) => set({
+		readOnly: v,
+		viewMode: v
+	}),
 	revalidateScope: () => set((s) => {
 		s.scopeViolations = s.workspace ? validateScope(s.workspace) : [];
 	}),
@@ -7676,6 +7730,8 @@ function isSidecarViewElement(value) {
 function isSidecarView(value) {
 	if (!isRecord(value)) return false;
 	if ("locked" in value && value.locked !== void 0 && typeof value.locked !== "boolean") return false;
+	if ("renderAs" in value && value.renderAs !== void 0 && value.renderAs !== "diagram" && value.renderAs !== "sequence") return false;
+	if ("sequenceOrder" in value && value.sequenceOrder !== void 0 && !(Array.isArray(value.sequenceOrder) && value.sequenceOrder.every((id) => typeof id === "string"))) return false;
 	if ("elements" in value && value.elements !== void 0 && !isRecordOf(value.elements, isSidecarViewElement)) return false;
 	return true;
 }
@@ -7706,8 +7762,20 @@ function extractSidecar(workspace) {
 			entry.locked = true;
 			hasData = true;
 		}
+		if (view.type === "dynamic") {
+			if (view.renderAs === "sequence") {
+				entry.renderAs = "sequence";
+				hasData = true;
+			}
+			const ids = new Set(view.elements.map((e) => e.id));
+			const order = (view.sequenceOrder ?? []).filter((id) => ids.has(id));
+			if (order.length > 0) {
+				entry.sequenceOrder = order;
+				hasData = true;
+			}
+		}
 		if (Object.keys(viewElements).length > 0) entry.elements = viewElements;
-		if (entry.locked || entry.elements) views[view.key] = entry;
+		if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements) views[view.key] = entry;
 	}
 	if (Object.keys(views).length > 0) sidecar.views = views;
 	return hasData ? sidecar : null;
@@ -7753,6 +7821,10 @@ function applySidecar(workspace, sidecar) {
 		const viewData = sidecar.views[view.key];
 		if (!viewData) continue;
 		if (viewData.locked) view.locked = true;
+		if (view.type === "dynamic") {
+			if (viewData.renderAs === "sequence") view.renderAs = "sequence";
+			if (Array.isArray(viewData.sequenceOrder)) view.sequenceOrder = [...viewData.sequenceOrder];
+		}
 		if (!viewData.elements) continue;
 		for (const el of view.elements) {
 			const elData = viewData.elements[el.id];
@@ -8499,21 +8571,6 @@ var docsCommands = [{
 		};
 	}
 }];
-//#endregion
-//#region src/lib/dynamicSteps.ts
-/** Elements a dynamic view's steps may connect, mirroring what the real
-*  Structurizr parser accepts (verified against CLI v2025.11.09):
-*  unscoped — people and software systems only; system-scoped — plus
-*  containers; container-scoped — plus the scoped container's components. */
-function eligibleStepElements(ws, view) {
-	const out = [...ws.model.people, ...ws.model.softwareSystems];
-	if (view.softwareSystemId || view.containerId) for (const system of ws.model.softwareSystems) out.push(...system.containers);
-	if (view.containerId) {
-		const scoped = ws.model.softwareSystems.flatMap((s) => s.containers).find((c) => c.id === view.containerId);
-		out.push(...scoped?.components ?? []);
-	}
-	return out.sort((a, b) => a.name.localeCompare(b.name));
-}
 //#endregion
 //#region src/cli/commands/dynamic.ts
 function required(args, name) {

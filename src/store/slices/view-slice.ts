@@ -6,6 +6,7 @@ import { nanoid, pushUndoSnapshot } from '../internals'
 import { findViewHelper, VIEW_ARRAY_KEYS, appendScopedView } from '../workspace-helpers'
 import { getFirstViewKey, getFocalScopeId } from '../workspace-selectors'
 import { clampStepPosition, DEFAULT_STEP_POSITION, isSafeRouteKey } from '@/lib/edgeRoutes'
+import { isSequenceView } from '@/lib/dynamicSteps'
 
 /** View management: create / delete / rename / duplicate views, plus the
  *  per-view body actions (toggle element membership, layout direction,
@@ -16,6 +17,7 @@ export type ViewSlice = Pick<WorkspaceState,
   | 'toggleElementInView' | 'removeElementsFromView' | 'setLayoutDirection' | 'resetAndRelayout'
   | 'updateNodePosition' | 'updateNodePositions' | 'syncAutoLayoutPositions'
   | 'setElementsLocked' | 'unlockAllInView' | 'setViewLocked' | 'setEdgeRoute'
+  | 'setViewRenderAs' | 'setSequenceOrder'
   | 'layoutVersion'
 >
 
@@ -132,6 +134,8 @@ export const createViewSlice: StateCreator<
     for (const key of VIEW_ARRAY_KEYS) {
       const view = (s.workspace.views[key] ?? []).find(v => v.key === s.activeViewKey)
       if (!view) continue
+      // Sequence columns are laid out from sequenceOrder; element x/y stay untouched.
+      if (isSequenceView(view)) return
       // A locked view freezes every node, locked or not.
       if (view.locked) return
       const el = view.elements.find(e => e.id === nodeId)
@@ -154,6 +158,8 @@ export const createViewSlice: StateCreator<
     for (const key of VIEW_ARRAY_KEYS) {
       const view = (s.workspace.views[key] ?? []).find(v => v.key === s.activeViewKey)
       if (!view) continue
+      // Sequence columns are laid out from sequenceOrder; element x/y stay untouched.
+      if (isSequenceView(view)) return
       if (view.locked) return
       for (const el of view.elements) {
         if (el.locked) continue
@@ -252,7 +258,9 @@ export const createViewSlice: StateCreator<
     if (!view) return
     // A locked view's layout is frozen wholesale — the UI disables these
     // controls, this is the backstop for the command palette / shortcuts.
-    if (view.locked) return
+    // A sequence view has no graph layout: relaying out would silently wipe
+    // the diagram-mode positions the user isn't looking at.
+    if (view.locked || isSequenceView(view)) return
     pushUndoSnapshot(s)
     view.autoLayout = { ...view.autoLayout, direction }
     clearUnlockedPositions(view)
@@ -264,7 +272,7 @@ export const createViewSlice: StateCreator<
     if (!s.workspace) return
     const view = findViewHelper(s.workspace, viewKey)
     if (!view) return
-    if (view.locked) return
+    if (view.locked || isSequenceView(view)) return
     pushUndoSnapshot(s)
     clearUnlockedPositions(view)
     if (direction) {
@@ -330,6 +338,28 @@ export const createViewSlice: StateCreator<
     }
     view.edgeRoutes ??= {}
     view.edgeRoutes[edgeId] = { stepPosition: normalized }
+  }),
+
+  setViewRenderAs: (viewKey, renderAs) => set((s) => {
+    if (!s.workspace) return
+    const view = findViewHelper(s.workspace, viewKey)
+    if (!view || view.type !== 'dynamic') return
+    if ((view.renderAs ?? 'diagram') === renderAs) return
+    // Switching the renderer is a view preference, not a model edit, so it
+    // stays available in read-only mode (without an undo entry).
+    if (!s.readOnly) pushUndoSnapshot(s)
+    view.renderAs = renderAs === 'diagram' ? undefined : renderAs
+  }),
+
+  setSequenceOrder: (viewKey, elementIds) => set((s) => {
+    if (s.readOnly) return
+    if (!s.workspace) return
+    const view = findViewHelper(s.workspace, viewKey)
+    if (!view || view.type !== 'dynamic' || view.locked) return
+    const prev = view.sequenceOrder
+    if (prev && prev.length === elementIds.length && prev.every((id, i) => id === elementIds[i])) return
+    pushUndoSnapshot(s)
+    view.sequenceOrder = [...elementIds]
   }),
 
   unlockAllInView: (viewKey) => set((s) => {

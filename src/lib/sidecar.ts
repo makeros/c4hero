@@ -39,6 +39,10 @@ interface SidecarViewElement {
 interface SidecarView {
   /** View-level layout lock (freezes Auto-arrange + dragging for the view). */
   locked?: boolean
+  /** Dynamic views only: draw the steps as a sequence diagram. */
+  renderAs?: 'sequence'
+  /** Dynamic views only: left-to-right lifeline order (element ids). */
+  sequenceOrder?: string[]
   elements?: Record<string, SidecarViewElement>
   /** Hand-adjusted orthogonal edge routes, keyed by canvas edge id. */
   edgeRoutes?: Record<string, EdgeRoute>
@@ -76,6 +80,9 @@ function isSidecarViewElement(value: unknown): value is SidecarViewElement {
 function isSidecarView(value: unknown): value is SidecarView {
   if (!isRecord(value)) return false
   if ('locked' in value && value.locked !== undefined && typeof value.locked !== 'boolean') return false
+  if ('renderAs' in value && value.renderAs !== undefined && value.renderAs !== 'diagram' && value.renderAs !== 'sequence') return false
+  if ('sequenceOrder' in value && value.sequenceOrder !== undefined
+    && !(Array.isArray(value.sequenceOrder) && value.sequenceOrder.every(id => typeof id === 'string'))) return false
   if ('elements' in value && value.elements !== undefined && !isRecordOf(value.elements, isSidecarViewElement)) return false
   if ('edgeRoutes' in value && value.edgeRoutes !== undefined && !isRecordOf(value.edgeRoutes, isEdgeRoute)) return false
   return true
@@ -121,13 +128,25 @@ export function extractSidecar(workspace: Workspace): SidecarData | null {
       entry.locked = true
       hasData = true
     }
+    if (view.type === 'dynamic') {
+      if (view.renderAs === 'sequence') {
+        entry.renderAs = 'sequence'
+        hasData = true
+      }
+      const ids = new Set(view.elements.map(e => e.id))
+      const order = (view.sequenceOrder ?? []).filter(id => ids.has(id))
+      if (order.length > 0) {
+        entry.sequenceOrder = order
+        hasData = true
+      }
+    }
     if (Object.keys(viewElements).length > 0) entry.elements = viewElements
     const edgeRoutes = sanitizeEdgeRoutes(view.edgeRoutes)
     if (edgeRoutes) {
       entry.edgeRoutes = edgeRoutes
       hasData = true
     }
-    if (entry.locked || entry.elements || entry.edgeRoutes) views[view.key] = entry
+    if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements || entry.edgeRoutes) views[view.key] = entry
   }
   if (Object.keys(views).length > 0) sidecar.views = views
 
@@ -188,6 +207,10 @@ export function applySidecar(workspace: Workspace, sidecar: SidecarData): void {
       if (viewData.locked) view.locked = true
       const edgeRoutes = sanitizeEdgeRoutes(viewData.edgeRoutes)
       if (edgeRoutes) view.edgeRoutes = edgeRoutes
+      if (view.type === 'dynamic') {
+        if (viewData.renderAs === 'sequence') view.renderAs = 'sequence'
+        if (Array.isArray(viewData.sequenceOrder)) view.sequenceOrder = [...viewData.sequenceOrder]
+      }
       if (!viewData.elements) continue
       for (const el of view.elements) {
         const elData = viewData.elements[el.id]

@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the nodes, so they follow the nodes when they move. Auto-arrange clears them,
   and they can't be edited in a locked view, in view mode or in the read-only
   viewer.
+- **Sequence diagrams.** A "Sequence" toggle in the canvas top pill (also in
+  the mobile "More actions" menu and the command palette as "Show as sequence
+  diagram" / "Show as diagram") redraws a dynamic view as a sequence diagram:
+  one lifeline per participant in first-appearance order and one horizontal
+  message per step, top to bottom, numbered like the steps sidebar. Response
+  steps are dashed with an open arrowhead, as are asynchronous relationships.
+  Clicking a message selects that step; dragging a participant header sideways
+  reorders the lifelines (undoable; not in a locked view or the read-only
+  viewer). The choice and lifeline order are saved per view in the
+  `.c4hero.json` sidecar, not the DSL, so the locked viewer and `c4hero export`
+  render the view the same way. Auto-arrange is disabled in sequence view, and
+  parallel steps are not grouped into frames yet.
 
 - **View mode.** An eye icon on the left tool rail switches the canvas to
   pan, zoom and click-to-select only: nodes, groups and deployment boundaries

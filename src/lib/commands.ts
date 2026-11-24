@@ -4,7 +4,7 @@ import {
   MousePointer, LayoutDashboard, Maximize2, ZoomIn, ZoomOut,
   LayoutGrid, Search, Save, Settings, Monitor,
   Presentation, FolderOpen, Image, FileCode, Copy, Plus,
-  Highlighter, MousePointerClick, RotateCcw, CircleHelp, Sparkles, Package, Shapes, FileText, SquareTerminal, TextCursorInput, ListOrdered,
+  Highlighter, MousePointerClick, RotateCcw, CircleHelp, Sparkles, Package, Shapes, FileText, SquareTerminal, TextCursorInput, ListOrdered, Workflow,
 } from 'lucide-react'
 import { useWorkspaceStore, getCreatableTypes, getActiveView, getAllViews, isFocalScopeElement } from '@/store/workspace'
 import { useSettingsStore, toggleRightSidebar } from '@/store/settings'
@@ -14,6 +14,7 @@ import { serializeDSL } from '@/lib/dsl'
 import { saveDSLFile, writeSidecarToHandle } from '@/lib/fileIO'
 import { downloadFile, downloadBlob, exportCanvasAsPNG, exportCanvasAsSVG } from '@/lib/exportUtils'
 import { extractSidecar, serializeSidecar } from '@/lib/sidecar'
+import { isSequenceView } from '@/lib/dynamicSteps'
 import { fitContentNodesToViewport } from '@/lib/fitViewport'
 import { announce } from '@/lib/announce'
 import { isAgentTerminalAvailable } from '@/lib/agentTerminal/availability'
@@ -237,7 +238,13 @@ export function getCommands(reactFlow: ReactFlowInstance | null): Command[] {
       icon: LayoutDashboard,
       keywords: ['layout', 'arrange', 'organize'],
       shortcut: `${mod}⇧L`,
-      when: () => !!store().activeViewKey,
+      // Sequence views have no graph layout to arrange (the store also
+      // ignores the action there).
+      when: () => {
+        const s = store()
+        if (!s.activeViewKey) return false
+        return !s.workspace || !isSequenceView(getActiveView(s.workspace, s.activeViewKey))
+      },
       execute: () => {
         const s = store()
         if (!s.activeViewKey) return
@@ -305,6 +312,28 @@ export function getCommands(reactFlow: ReactFlowInstance | null): Command[] {
         return !!s.workspace && !!s.activeViewKey && getActiveView(s.workspace, s.activeViewKey)?.type === 'dynamic'
       },
       execute: () => toggleRightSidebar('steps'),
+    },
+    {
+      id: 'toggle-sequence-diagram',
+      // Getter: the palette memoizes the command list, so the label must follow state on read.
+      get label() {
+        const s = store()
+        const view = s.workspace && s.activeViewKey ? getActiveView(s.workspace, s.activeViewKey) : undefined
+        return isSequenceView(view) ? 'Show as diagram' : 'Show as sequence diagram'
+      },
+      category: 'view',
+      icon: Workflow,
+      keywords: ['sequence', 'uml', 'lifeline', 'dynamic', 'diagram', 'steps', 'render'],
+      when: () => {
+        const s = store()
+        return !!s.workspace && !!s.activeViewKey && getActiveView(s.workspace, s.activeViewKey)?.type === 'dynamic'
+      },
+      execute: () => {
+        const s = store()
+        if (!s.workspace || !s.activeViewKey) return
+        const current = isSequenceView(getActiveView(s.workspace, s.activeViewKey))
+        s.setViewRenderAs(s.activeViewKey, current ? 'diagram' : 'sequence')
+      },
     },
     // Dev-only: the terminal exists only in `npm run dev -- --terminal`.
     ...(import.meta.env.DEV

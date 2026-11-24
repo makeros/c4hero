@@ -411,3 +411,69 @@ describe('view-level lock round-trip', () => {
     expect(parsed).toBeNull()
   })
 })
+
+describe('sequence view fields', () => {
+  function dynamicWorkspace(): Workspace {
+    const ws = makeWorkspace()
+    ws.views.dynamicViews = [{
+      type: 'dynamic',
+      key: 'dyn',
+      elements: [{ id: 'alice' }, { id: 'api' }],
+      relationships: [],
+    }]
+    return ws
+  }
+
+  it('extract writes renderAs sequence and omits diagram', () => {
+    const ws = dynamicWorkspace()
+    ws.views.dynamicViews[0].renderAs = 'sequence'
+    expect(extractSidecar(ws)?.views?.dyn).toEqual({ renderAs: 'sequence' })
+    ws.views.dynamicViews[0].renderAs = 'diagram'
+    expect(extractSidecar(ws)).toBeNull()
+  })
+
+  it('filters sequenceOrder to view elements and omits it when empty', () => {
+    const ws = dynamicWorkspace()
+    ws.views.dynamicViews[0].sequenceOrder = ['api', 'ghost', 'alice']
+    expect(extractSidecar(ws)?.views?.dyn).toEqual({ sequenceOrder: ['api', 'alice'] })
+    ws.views.dynamicViews[0].sequenceOrder = ['ghost']
+    expect(extractSidecar(ws)).toBeNull()
+  })
+
+  it('ignores both fields for non-dynamic views on extract and apply', () => {
+    const ws = makeWorkspace()
+    const view = ws.views.systemLandscapeViews[0]
+    view.renderAs = 'sequence'
+    view.sequenceOrder = ['alice']
+    expect(extractSidecar(ws)).toBeNull()
+
+    const target = makeWorkspace()
+    applySidecar(target, { version: 1, views: { sl1: { renderAs: 'sequence', sequenceOrder: ['alice'] } } })
+    expect(target.views.systemLandscapeViews[0].renderAs).toBeUndefined()
+    expect(target.views.systemLandscapeViews[0].sequenceOrder).toBeUndefined()
+  })
+
+  it('apply sets both on a dynamic view', () => {
+    const ws = dynamicWorkspace()
+    applySidecar(ws, { version: 1, views: { dyn: { renderAs: 'sequence', sequenceOrder: ['api', 'alice'] } } })
+    expect(ws.views.dynamicViews[0].renderAs).toBe('sequence')
+    expect(ws.views.dynamicViews[0].sequenceOrder).toEqual(['api', 'alice'])
+  })
+
+  it('rejects an invalid renderAs or a non-array sequenceOrder', () => {
+    expect(parseSidecar(JSON.stringify({ version: 1, views: { dyn: { renderAs: 'bogus' } } }))).toBeNull()
+    expect(parseSidecar(JSON.stringify({ version: 1, views: { dyn: { sequenceOrder: 'api' } } }))).toBeNull()
+    expect(parseSidecar(JSON.stringify({ version: 1, views: { dyn: { sequenceOrder: [1] } } }))).toBeNull()
+    expect(parseSidecar(JSON.stringify({ version: 1, views: { dyn: { renderAs: 'diagram' } } }))).not.toBeNull()
+  })
+
+  it('round-trips through extract, serialize, parse and apply', () => {
+    const ws = dynamicWorkspace()
+    ws.views.dynamicViews[0].renderAs = 'sequence'
+    ws.views.dynamicViews[0].sequenceOrder = ['api', 'alice']
+    const reloaded = dynamicWorkspace()
+    applySidecar(reloaded, parseSidecar(serializeSidecar(extractSidecar(ws)!))!)
+    expect(reloaded.views.dynamicViews[0].renderAs).toBe('sequence')
+    expect(reloaded.views.dynamicViews[0].sequenceOrder).toEqual(['api', 'alice'])
+  })
+})

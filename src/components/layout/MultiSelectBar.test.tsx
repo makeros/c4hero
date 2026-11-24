@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { useWorkspaceStore } from '@/store/workspace'
 import type { Workspace } from '@/types/model'
 import MultiSelectBar from './MultiSelectBar'
@@ -71,5 +71,25 @@ describe('MultiSelectBar', () => {
     expect(screen.queryByTitle('Group 2 elements')).toBeNull()
     expect(screen.queryByTitle('Delete 2 elements from the model')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('hides Align / Distribute / Straighten in a sequence view and keeps them in a diagram view', () => {
+    const ws = makeWs()
+    ws.views.dynamicViews = [{
+      type: 'dynamic',
+      key: 'flow',
+      elements: [{ id: 'alice' }, { id: 'bob' }],
+      relationships: [],
+      renderAs: 'sequence',
+    }]
+    useWorkspaceStore.getState().loadWorkspace(ws)
+    useWorkspaceStore.setState({ activeViewKey: 'flow' })
+    useWorkspaceStore.getState().selectElements(['alice', 'bob'])
+    render(<MultiSelectBar />)
+    expect(screen.queryByTitle('Align elements')).toBeNull()
+    expect(screen.getByTitle('Group 2 elements')).toBeTruthy()
+
+    act(() => useWorkspaceStore.getState().setViewRenderAs('flow', 'diagram'))
+    expect(screen.getByTitle('Align elements')).toBeTruthy()
   })
 })

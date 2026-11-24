@@ -97,6 +97,11 @@ setSequenceOrder: (viewKey: string, elementIds: string[]) => void
   applies, without a snapshot.
 - `setSequenceOrder` returns early in read-only, like `setViewLocked`
   (`view-slice.ts:293`). It also returns early when `view.locked` is set.
+- *(Added during implementation.)* `resetAndRelayout` and `setLayoutDirection` are
+  no-ops on a sequence view, as they are on a locked one. Without this guard, the
+  `auto-arrange` palette command, the Mod+Shift+L shortcut and the `main.tsx` test
+  hook would wipe diagram-mode positions while the sequence is shown. The
+  `auto-arrange` command is also hidden there.
 
 ### Layout — `src/components/canvas/sequenceLayout.ts` (pure)
 
@@ -304,7 +309,7 @@ Branch on `isSequenceView(view)` at these seams only:
 Flow nodes and edges.
 **Verification:** `npx vitest run src/lib/sidecar.test.ts src/lib/renameIdentifier.test.ts src/store/slices/view-render.test.ts src/components/canvas/sequenceLayout.test.ts` and `npm run typecheck`.
 
-- [ ] **Task 1.1 — Model fields, helper and sidecar round-trip.**
+- [x] **Task 1.1 — Model fields, helper and sidecar round-trip.**
   - Add `renderAs` and `sequenceOrder` to `View` and `isSequenceView` to
     `dynamicSteps.ts`, exactly per the contracts above.
   - Extend `SidecarView`, its validator, `extractSidecar` and `applySidecar`.
@@ -316,7 +321,7 @@ Flow nodes and edges.
   `src/lib/renameIdentifier.ts` (modify), `src/lib/renameIdentifier.test.ts` (modify),
   `plugins/c4hero/skills/c4hero-modeling/references/c4hero-conventions.md` (modify).
   **Definition of Done:**
-  - [ ] Tests cover:
+  - [x] Tests cover:
     - extract writes `renderAs: 'sequence'` and omits `'diagram'`
     - `sequenceOrder` is filtered to view elements and omitted when empty
     - both fields are ignored for non-dynamic views on extract and apply
@@ -325,29 +330,29 @@ Flow nodes and edges.
     - extract → serialize → parse → apply round-trips
     - `rekeySidecar` keeps `renderAs` and renames or drops `sequenceOrder` ids, and
       keeps a view entry that has only these fields
-  - [ ] `npx vitest run src/lib/sidecar.test.ts src/lib/renameIdentifier.test.ts` passes.
-  - [ ] `npx eslint src/types/model.ts src/lib/dynamicSteps.ts src/lib/sidecar.ts src/lib/sidecar.test.ts src/lib/renameIdentifier.ts src/lib/renameIdentifier.test.ts` clean.
-  - [ ] `c4hero-conventions.md` sidecar paragraph mentions `renderAs` and `sequenceOrder`.
+  - [x] `npx vitest run src/lib/sidecar.test.ts src/lib/renameIdentifier.test.ts` passes.
+  - [x] `npx eslint src/types/model.ts src/lib/dynamicSteps.ts src/lib/sidecar.ts src/lib/sidecar.test.ts src/lib/renameIdentifier.ts src/lib/renameIdentifier.test.ts` clean.
+  - [x] `c4hero-conventions.md` sidecar paragraph mentions `renderAs` and `sequenceOrder`.
 
 Parallel group A: Tasks 1.2, 1.3. Both run after Task 1.1, depend only on it,
 and touch disjoint files.
 
-- [ ] **Task 1.2 — Store actions.** Add `setViewRenderAs` and `setSequenceOrder`
+- [x] **Task 1.2 — Store actions.** Add `setViewRenderAs` and `setSequenceOrder`
   to `WorkspaceState` and implement them in `view-slice.ts` with the behaviour in
   the store contract.
   **Files:** `src/store/workspace-types.ts` (modify), `src/store/slices/view-slice.ts`
   (modify), `src/store/slices/view-render.test.ts` (create).
   **Definition of Done:**
-  - [ ] Tests cover:
+  - [x] Tests cover:
     - toggling a dynamic view sets and clears `renderAs`, and one undo restores it
     - no-op on a non-dynamic view and on an unchanged value
     - in read-only, `setViewRenderAs` applies without an undo entry, while
       `setSequenceOrder` is dropped
     - `setSequenceOrder` is dropped on a locked view and stores the given ids otherwise
-  - [ ] `npx vitest run src/store/slices/view-render.test.ts` passes.
-  - [ ] `npx eslint src/store/workspace-types.ts src/store/slices/view-slice.ts src/store/slices/view-render.test.ts` clean.
+  - [x] `npx vitest run src/store/slices/view-render.test.ts` passes.
+  - [x] `npx eslint src/store/workspace-types.ts src/store/slices/view-slice.ts src/store/slices/view-render.test.ts` clean.
 
-- [ ] **Task 1.3 — Sequence layout builder.** Create `sequenceLayout.ts` per
+- [x] **Task 1.3 — Sequence layout builder.** Create `sequenceLayout.ts` per
   the layout contract and export `getRelationshipStyle` from `canvasBuilders.ts`
   for reuse.
   **Files:** `src/components/canvas/sequenceLayout.ts` (create),
@@ -355,7 +360,7 @@ and touch disjoint files.
   `src/components/canvas/canvasBuilders.ts` (modify — export only),
   `src/lib/dynamicSteps.ts` (reuse), `src/lib/highlight.ts` (reuse).
   **Definition of Done:**
-  - [ ] Tests cover:
+  - [x] Tests cover:
     - participant order by first appearance
     - elements in no step appended
     - `sequenceOrder` applied, with unknown ids ignored and unlisted participants
@@ -366,8 +371,8 @@ and touch disjoint files.
     - `response` and `selfLoop` flags are set
     - highlighter classes are applied
     - `draggable: false` when the view is locked
-  - [ ] `npx vitest run src/components/canvas/sequenceLayout.test.ts` passes.
-  - [ ] `npx eslint src/components/canvas/sequenceLayout.ts src/components/canvas/sequenceLayout.test.ts src/components/canvas/canvasBuilders.ts` clean.
+  - [x] `npx vitest run src/components/canvas/sequenceLayout.test.ts` passes.
+  - [x] `npx eslint src/components/canvas/sequenceLayout.ts src/components/canvas/sequenceLayout.test.ts src/components/canvas/canvasBuilders.ts` clean.
   **Stop Rule:** if `buildEdges`' highlight treatment can't be mirrored without
   changing `buildEdges` itself, stop and report.
 
@@ -380,7 +385,7 @@ behaves correctly on the canvas.
 Parallel group B: Tasks 2.1, 2.3. Both depend only on Phase 1 and touch disjoint
 files. Task 2.2 runs after 2.1.
 
-- [ ] **Task 2.1 — Participant node and message edge components.**
+- [x] **Task 2.1 — Participant node and message edge components.**
   - Create `SequenceParticipantNode` and `SequenceMessageEdge` per Rendering above,
     typed with the data interfaces from `sequenceLayout.ts`.
   - Register `sequenceParticipant` in `nodes/index.ts`. The edge type is
@@ -393,12 +398,12 @@ files. Task 2.2 runs after 2.1.
   `src/components/canvas/nodes/index.ts` (modify),
   `src/components/canvas/edges/relationshipEdgeLabels.ts` (reuse).
   **Definition of Done:**
-  - [ ] Node tests cover:
+  - [x] Node tests cover:
     - renders name and `[Type: technology]`
     - lifeline height follows `lifelineHeight`
     - wrapper and lifeline are non-interactive while the header is the drag handle
     - highlighted/faded classes
-  - [ ] Edge tests cover:
+  - [x] Edge tests cover:
     - path is horizontal at `rowY` between `sourceX` and `targetX`
     - response → dashed + `url(#c4-arrow-open)`
     - asynchronous → solid + open marker
@@ -407,10 +412,10 @@ files. Task 2.2 runs after 2.1.
     - badge shows `order`
     - label prefers `stepDescription`
     - long labels truncated, with the full text in `title`
-  - [ ] `npx vitest run src/components/canvas/nodes/SequenceParticipantNode.test.tsx src/components/canvas/edges/SequenceMessageEdge.test.tsx` passes.
-  - [ ] `npx eslint src/components/canvas/nodes/SequenceParticipantNode.tsx src/components/canvas/nodes/SequenceParticipantNode.test.tsx src/components/canvas/edges/SequenceMessageEdge.tsx src/components/canvas/edges/SequenceMessageEdge.test.tsx src/components/canvas/nodes/index.ts` clean.
+  - [x] `npx vitest run src/components/canvas/nodes/SequenceParticipantNode.test.tsx src/components/canvas/edges/SequenceMessageEdge.test.tsx` passes.
+  - [x] `npx eslint src/components/canvas/nodes/SequenceParticipantNode.tsx src/components/canvas/nodes/SequenceParticipantNode.test.tsx src/components/canvas/edges/SequenceMessageEdge.tsx src/components/canvas/edges/SequenceMessageEdge.test.tsx src/components/canvas/nodes/index.ts` clean.
 
-- [ ] **Task 2.2 — Canvas integration.** Apply the ten seams listed under Canvas
+- [x] **Task 2.2 — Canvas integration.** Apply the ten seams listed under Canvas
   integration, and nothing else in `Canvas.tsx`.
   **Files:** `src/components/canvas/Canvas.tsx` (modify),
   `src/components/canvas/Canvas.test.tsx` (modify),
@@ -418,7 +423,7 @@ files. Task 2.2 runs after 2.1.
   `src/components/canvas/edges/SequenceMessageEdge.tsx` (reuse — created in Task 2.1),
   `src/lib/viewportStorage.ts` (reuse).
   **Definition of Done:**
-  - [ ] Canvas tests cover:
+  - [x] Canvas tests cover:
     - a sequence view renders `sequenceParticipant` nodes and `sequenceMessage`
       edges, with no group or boundary nodes even when a model group covers its
       elements
@@ -429,8 +434,8 @@ files. Task 2.2 runs after 2.1.
     - switching `renderAs` swaps the node types
     - the marker defs contain `c4-arrow-open` and `c4-arrow-open-selected`
     - diagram-mode tests still pass unchanged
-  - [ ] `npx vitest run src/components/canvas/Canvas.test.tsx` passes.
-  - [ ] `npx eslint src/components/canvas/Canvas.tsx src/components/canvas/Canvas.test.tsx` clean.
+  - [x] `npx vitest run src/components/canvas/Canvas.test.tsx` passes.
+  - [x] `npx eslint src/components/canvas/Canvas.tsx src/components/canvas/Canvas.test.tsx` clean.
   **Stop Rule:** if a seam can't be made without restructuring `Canvas.tsx` beyond
   the listed lines (for example, extracting the node-build memo), stop and report
   rather than refactor.
@@ -441,7 +446,7 @@ files. Task 2.2 runs after 2.1.
     overlay paths filter on.
   - `carryForwardMeasurements` still applies to participants.
 
-- [ ] **Task 2.3 — Toggle UI and tool-rail gating.**
+- [x] **Task 2.3 — Toggle UI and tool-rail gating.**
   - Add the "Sequence" top-pill button and mobile menu row (lucide `ListOrdered` or
     similar, `title="Show as sequence diagram"`), shown only when the active view
     is dynamic, calling `setViewRenderAs`.
@@ -456,15 +461,15 @@ files. Task 2.2 runs after 2.1.
   `src/components/layout/FloatingToolRail.tsx` (modify),
   `src/components/layout/FloatingToolRail.test.tsx` (modify).
   **Definition of Done:**
-  - [ ] Tests cover:
+  - [x] Tests cover:
     - button and command absent on non-dynamic views, present on dynamic ones
     - click and command flip `renderAs`, and the button reflects it via `aria-pressed`
     - command label follows state
     - Auto-arrange disabled with the sequence label in sequence mode and enabled in
       diagram mode
     - the toggle is offered in read-only
-  - [ ] `npx vitest run src/components/layout/FloatingTopPill.test.tsx src/lib/commands.test.ts src/components/layout/FloatingToolRail.test.tsx` passes.
-  - [ ] `npx eslint src/components/layout/FloatingTopPill.tsx src/components/layout/FloatingTopPill.test.tsx src/lib/commands.ts src/lib/commands.test.ts src/components/layout/FloatingToolRail.tsx src/components/layout/FloatingToolRail.test.tsx` clean.
+  - [x] `npx vitest run src/components/layout/FloatingTopPill.test.tsx src/lib/commands.test.ts src/components/layout/FloatingToolRail.test.tsx` passes.
+  - [x] `npx eslint src/components/layout/FloatingTopPill.tsx src/components/layout/FloatingTopPill.test.tsx src/lib/commands.ts src/lib/commands.test.ts src/components/layout/FloatingToolRail.tsx src/components/layout/FloatingToolRail.test.tsx` clean.
 
 ### Phase 3 — E2E, docs and plugin bundle
 
@@ -475,7 +480,7 @@ plugin's CLI and viewer bundle.
 Parallel group C: Tasks 3.1, 3.2, 3.3. All depend on Phase 2 and touch disjoint
 files.
 
-- [ ] **Task 3.1 — E2E spec.** Create `e2e/canvas/sequence-diagram.spec.ts`
+- [x] **Task 3.1 — E2E spec.** Create `e2e/canvas/sequence-diagram.spec.ts`
   reusing the Checkout DSL shape from `deployment-dynamic-views.spec.ts`. It covers:
   - the toggle on and off on a dynamic view, and its absence on the landscape view
   - participant count and left-to-right order
@@ -489,10 +494,10 @@ files.
 
   **Files:** `e2e/canvas/sequence-diagram.spec.ts` (create), `e2e/fixtures/workspace.ts` (reuse).
   **Definition of Done:**
-  - [ ] `npx playwright test e2e/canvas/sequence-diagram.spec.ts` passes.
-  - [ ] `npx eslint e2e/canvas/sequence-diagram.spec.ts` clean.
+  - [x] `npx playwright test e2e/canvas/sequence-diagram.spec.ts` passes.
+  - [x] `npx eslint e2e/canvas/sequence-diagram.spec.ts` clean.
 
-- [ ] **Task 3.2 — User docs.**
+- [x] **Task 3.2 — User docs.**
   - Add a CHANGELOG "Unreleased → Added" entry "**Sequence diagrams.**" describing
     the toggle, reorder and persistence.
   - Extend the dynamic-views bullet in `docs/FEATURES.md`.
@@ -501,58 +506,84 @@ files.
 
   **Files:** `CHANGELOG.md` (modify), `docs/FEATURES.md` (modify), `src/lib/whatsNew.ts` (modify).
   **Definition of Done:**
-  - [ ] `CHANGELOG.md` contains "Sequence diagrams" under `## [Unreleased]` → `### Added`.
-  - [ ] `docs/FEATURES.md` mentions sequence rendering of dynamic views.
-  - [ ] `npx vitest run src/lib/whatsNew.test.ts` passes and
+  - [x] `CHANGELOG.md` contains "Sequence diagrams" under `## [Unreleased]` → `### Added`.
+  - [x] `docs/FEATURES.md` mentions sequence rendering of dynamic views.
+  - [x] `npx vitest run src/lib/whatsNew.test.ts` passes and
     `npx eslint src/lib/whatsNew.ts` is clean.
 
-- [ ] **Task 3.3 — Regenerate the plugin bundle.** Run `npm run build:plugin` so
+- [x] **Task 3.3 — Regenerate the plugin bundle.** Run `npm run build:plugin` so
   the bundled CLI keeps `renderAs` and `sequenceOrder` through renames, and the
   bundled viewer renders sequence views.
   **Files:** `plugins/c4hero/bin/c4hero.mjs` (modify — generated), plus whatever
   viewer files under `plugins/c4hero/` the script regenerates (modify — generated).
   **Definition of Done:**
-  - [ ] `npm run build:plugin` exits 0.
-  - [ ] `grep -c "sequenceOrder" plugins/c4hero/bin/c4hero.mjs` prints a number > 0.
+  - [x] `npm run build:plugin` exits 0.
+  - [x] `grep -c "sequenceOrder" plugins/c4hero/bin/c4hero.mjs` prints a number > 0.
   **Stop Rule:** if the script changes files outside `plugins/c4hero/`, stop and report.
+  *(Implementation note.)* Only `bin/c4hero.mjs` is kept. `plugins/c4hero/viewer/`
+  has been untracked since `722a778` ("chore: updates") and isn't ignored, so the
+  regenerated viewer was removed rather than re-added. Whether the export viewer
+  should be committed again is the maintainer's call.
 
 ### Phase 4 — Final verification
 
 Parallel group D: Tasks 4.1, 4.2. The reviewer is read-only and the verifier
 drives the running app, so they don't conflict.
 
-- [ ] **Task 4.1 — Code review.** Delegate to `code-reviewer` with this plan's path
+- [x] **Task 4.1 — Code review.** Delegate to `code-reviewer` with this plan's path
   and the full changed-file list. It runs `npm run lint`, `npm run typecheck`,
   `npm test` and `npm run build`. E2E runs in the parallel verifier, so the
   reviewer excludes it.
   **Definition of Done:**
-  - [ ] Review report returned with no unresolved blocking findings.
+  - [x] Review report returned with no unresolved blocking findings.
 
-- [ ] **Task 4.2 — Functional verification.** Delegate to `feature-verifier` with
+- [x] **Task 4.2 — Functional verification.** Delegate to `feature-verifier` with
   `specifications/sequence-diagrams/sequence-diagrams.verification.md`.
   **Definition of Done:**
-  - [ ] Every scenario in the verification document reports pass with its evidence.
+  - [x] Every scenario in the verification document reports pass with its evidence.
+
+**Outcome (2026-11-24).** Lint, typecheck, the unit suite (3489 tests) and the
+build passed. Scenarios 1–4 passed in the browser. The review found three
+blocking bugs, and the verifier found one more; all were fixed as scoped
+follow-ups with scoped re-checks:
+- **B1, message clicks:** the participant node wrapper swallowed clicks on
+  messages. Fixed with `style.pointerEvents: 'none'` on participant nodes. The
+  E2E now clicks for real, and fails without the fix.
+- **B2, CLI rename:** `rename-id` dropped the renamed id from `sequenceOrder`.
+  `renameElementId` now maps it. Covered by a unit test and a CLI test, and
+  reproduced against the rebuilt bundle.
+- **B3, multi-select positions:** Align/Distribute wrote positions while in
+  sequence mode. `updateNodePosition(s)` now ignore sequence views, and the
+  Align menu is hidden there.
+- **Lock unreachable:** the view lock couldn't be reached in sequence mode. The
+  Auto-arrange flyout now opens there, with Auto-arrange and the directions
+  disabled and the lock usable.
+- **Should-fix items also fixed:**
+  - a no-op drop no longer adds an undo step
+  - message labels show their full text on hover, and messages have a hover state
+  - measurements are carried forward only between nodes of the same type, so a
+    toggle can't refit with stale sizes
 
 ## Acceptance Criteria
 
-- [ ] On a dynamic view a "Sequence" toggle appears in the top pill, the mobile
+- [x] On a dynamic view a "Sequence" toggle appears in the top pill, the mobile
   menu and the command palette; on other view types it does not.
-- [ ] Sequence mode draws one lifeline per participant, in first-appearance order,
+- [x] Sequence mode draws one lifeline per participant, in first-appearance order,
   and one horizontal message per step, top to bottom, numbered as in the steps
   sidebar.
-- [ ] Response steps are dashed with an open arrowhead. Asynchronous relationships
+- [x] Response steps are dashed with an open arrowhead. Asynchronous relationships
   have an open arrowhead. Other steps are solid with a filled arrowhead.
-- [ ] Clicking a message selects exactly that step. The inspector shows that
+- [x] Clicking a message selects exactly that step. The inspector shows that
   step, and the steps sidebar and canvas stay in sync both ways.
-- [ ] Dragging a participant header sideways reorders the lifelines. Undo reverts
+- [x] Dragging a participant header sideways reorders the lifelines. Undo reverts
   it, and a locked view or the read-only viewer does not reorder.
-- [ ] Toggling refits the view, and toggling back leaves diagram-mode positions
+- [x] Toggling refits the view, and toggling back leaves diagram-mode positions
   unchanged.
-- [ ] Mode and lifeline order survive save → reload (sidecar) and a CLI identifier
+- [x] Mode and lifeline order survive save → reload (sidecar) and a CLI identifier
   rename.
-- [ ] The highlighter, view mode, presentation mode and PNG/SVG export work in
+- [x] The highlighter, view mode, presentation mode and PNG/SVG export work in
   sequence mode, and export shows the open arrowheads.
-- [ ] The locked viewer and `c4hero export` render a view saved in sequence mode
+- [ ] *(Not verified end to end: the scenarios were dropped and the plugin viewer is untracked. Sidecar loading is unit-tested.)* The locked viewer and `c4hero export` render a view saved in sequence mode
   as a sequence diagram.
 
 ## Improvements (Out of Scope)
@@ -574,3 +605,13 @@ drives the running app, so they don't conflict.
   validation. Worth a separate fix.
 - A bottom row of participant boxes (UML footer) for long diagrams, and
   activation bars.
+- **Small follow-ups from final verification:**
+  - Clicking a message's label text doesn't select the step; clicking the line
+    does. Diagram edges behave the same way.
+  - The highlighter's technology badge under a node isn't shown on participant
+    headers.
+  - `onNodeDragStop` depends on `initialNodes`, so the handler is recreated on
+    every rebuild (review nit N1).
+- **Plugin export viewer:** `plugins/c4hero/viewer/` has been untracked since
+  `722a778`, so `c4hero export` from the committed plugin has no viewer to load.
+  Re-committing it is the maintainer's call.

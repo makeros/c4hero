@@ -47,7 +47,7 @@ Document links are indexed from 0 with no gaps, and each needs both `.path` and 
 
 ## Sidecar `<name>.c4hero.json`
 
-Sits next to the `.dsl`, named after it. Holds only what the DSL cannot: per-view layout lock, and pinned or locked element positions (`{ "version": 1, "views": { "<viewKey>": { "locked": true, "elements": { "<id>": { "pinned": true, "x": 0, "y": 0 } } } } }`). It is absent when there is nothing to store. Older sidecars may carry `status`, `owner` and `lineStyle` entries; they are read for migration and no longer written.
+Sits next to the `.dsl`, named after it. Holds only what the DSL cannot: per-view layout lock, for dynamic views `renderAs` (`"sequence"` draws the steps as a sequence diagram) and `sequenceOrder` (left-to-right lifeline order, element ids), and pinned or locked element positions (`{ "version": 1, "views": { "<viewKey>": { "locked": true, "elements": { "<id>": { "pinned": true, "x": 0, "y": 0 } } } } }`). It is absent when there is nothing to store. Older sidecars may carry `status`, `owner` and `lineStyle` entries; they are read for migration and no longer written.
 
 - Never edit it by hand and never write one for a new model.
 - Keys are element ids and view keys; the CLI re-keys on `rename-id` and prunes on `remove`.

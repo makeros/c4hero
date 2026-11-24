@@ -250,6 +250,11 @@ export interface WorkspaceState extends UndoState {
   /** Set (or, with undefined, reset) the hand-adjusted middle-segment position
    *  of one orthogonal edge in a view. One undo step per call. */
   setEdgeRoute: (viewKey: string, edgeId: string, stepPosition: number | undefined) => void
+  /** Choose how a dynamic view is drawn. 'diagram' clears the field. Allowed in
+   *  read-only mode (a viewing preference) and then records no undo step. */
+  setViewRenderAs: (viewKey: string, renderAs: 'diagram' | 'sequence') => void
+  /** Persist the participant (column) order of a sequence view. */
+  setSequenceOrder: (viewKey: string, elementIds: string[]) => void
 
   // Layout epoch — increments on explicit relayout/direction change so Canvas can refit
   layoutVersion: number

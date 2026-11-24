@@ -3,6 +3,7 @@ import { useReactFlow } from '@xyflow/react'
 import { useBreakpoint } from '@/hooks/useBreakpoint'
 import LoadingDot from '@/components/shared/LoadingDot'
 import { useWorkspaceStore, getAllViews } from '@/store/workspace'
+import { isSequenceView } from '@/lib/dynamicSteps'
 import { downloadFile, downloadBlob, exportCanvasAsPNG, exportCanvasAsSVG, copyCanvasAsPNG, copyTextToClipboard, type ExportTheme } from '@/lib/exportUtils'
 import { exportViewsForProposal } from '@/lib/exportProposal'
 import { createZipBlob } from '@/lib/zipUtils'
@@ -27,6 +28,7 @@ import {
   FileText,
   BookOpenText,
   ListOrdered,
+  Workflow,
 } from 'lucide-react'
 import { useSettingsStore, toggleRightSidebar } from '@/store/settings'
 import { countDocumentedItems } from '@/lib/documentIndex'
@@ -71,6 +73,12 @@ export default function FloatingTopPill() {
     () => !!workspace && !!activeViewKey && getAllViews(workspace).some((v) => v.key === activeViewKey && v.type === 'dynamic'),
     [workspace, activeViewKey],
   )
+  const isSequence = useMemo(
+    () => !!workspace && !!activeViewKey && isSequenceView(getAllViews(workspace).find((v) => v.key === activeViewKey)),
+    [workspace, activeViewKey],
+  )
+  const setViewRenderAs = useWorkspaceStore((s) => s.setViewRenderAs)
+  const toggleSequence = () => { if (activeViewKey) setViewRenderAs(activeViewKey, isSequence ? 'diagram' : 'sequence') }
   const documentCount = useMemo(() => (workspace ? countDocumentedItems(workspace) : 0), [workspace])
   const reactFlow = useReactFlow()
 
@@ -514,6 +522,22 @@ export default function FloatingTopPill() {
               </button>
             )}
 
+            {/* Sequence-diagram render toggle — dynamic views only, also in read-only */}
+            {isDynamicView && (
+              <button
+                className="btn-icon"
+                data-active={isSequence ? 'true' : undefined}
+                data-sequence-toggle
+                style={{ width: 40, height: 44, borderRadius: 0, minWidth: 40, minHeight: 44 }}
+                title={isSequence ? 'Show as diagram' : 'Show as sequence diagram'}
+                aria-label={isSequence ? 'Show as diagram' : 'Show as sequence diagram'}
+                aria-pressed={isSequence}
+                onClick={toggleSequence}
+              >
+                <Workflow size={15} />
+              </button>
+            )}
+
             {/* Documents sidebar toggle — last button, carries the pill's right-edge rounding */}
             <button
               className="btn-icon"
@@ -615,6 +639,14 @@ export default function FloatingTopPill() {
                 label="Steps"
                 pressed={stepsSidebarOpen}
                 onClick={() => { setHamburgerOpen(false); toggleRightSidebar('steps') }}
+              />
+            )}
+            {isDynamicView && (
+              <MenuItemRow
+                icon={Workflow}
+                label={isSequence ? 'Show as diagram' : 'Show as sequence diagram'}
+                pressed={isSequence}
+                onClick={() => { setHamburgerOpen(false); toggleSequence() }}
               />
             )}
             <div style={{ borderTop: '1px solid var(--color-border)', margin: '4px 0' }} />

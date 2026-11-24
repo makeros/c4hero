@@ -26,22 +26,12 @@ export interface WhatsNewRelease {
 }
 
 export const WHATS_NEW: WhatsNewRelease | null = {
-  // The "-r2" re-arms this announcement for users who visited during the
-  // window where the first-launch rule silently seeded them (see below).
-  id: '2026-08-deployment-dynamic-views-r2',
-  date: 'August 2026',
+  id: '2026-11-24-sequence-diagrams',
+  date: 'November 2026',
   items: [
     {
-      title: 'Deployment views',
-      body: 'Model deployment environments — nodes, infrastructure, and container/system instances — and see them rendered as nested boundaries on the canvas, with relationships drawn automatically between instances.',
-    },
-    {
-      title: 'Dynamic views',
-      body: 'Author ordered interaction steps over your model and see them numbered on the diagram, including repeated steps and responses.',
-    },
-    {
-      title: 'Clearer scoped views',
-      body: 'The deployment topology editor now shows the view’s scope, flags elements the scope hides, and links straight to the unscoped view.',
+      title: 'Sequence diagrams',
+      body: 'Switch any dynamic view to a sequence diagram with the new Sequence toggle: one lifeline per participant, one numbered message per step. Click a message to select its step, and drag a participant header to reorder the lifelines — your choice is saved with the view.',
     },
   ],
   link: { label: 'Full release notes', url: 'https://github.com/c4hero/c4hero/blob/main/CHANGELOG.md' },

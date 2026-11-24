@@ -31,8 +31,10 @@ import {
   isLightCanvasTheme,
 } from '@/lib/themes'
 import { nodeTypes } from './nodes'
+import { carryForwardMeasurements } from './carryForwardMeasurements'
 import type { EdgeTypes } from '@xyflow/react'
 import RelationshipEdge from './edges/RelationshipEdge'
+import SequenceMessageEdge from './edges/SequenceMessageEdge'
 import {
   buildNodes,
   buildEdges,
@@ -44,9 +46,18 @@ import {
 import { buildDeploymentNodes, deploymentBoundaryMemberIds } from './deploymentBuilders'
 import { deploymentViewRelationships } from '@/lib/deployment'
 import CanvasGuide from './CanvasGuide'
+import { buildSequenceDiagram } from './sequenceLayout'
+import { isSequenceView } from '@/lib/dynamicSteps'
 
 const edgeTypes: EdgeTypes = {
   relationship: RelationshipEdge,
+  sequenceMessage: SequenceMessageEdge,
+}
+
+/** Saved viewports are keyed per render mode so a diagram camera is never
+ *  restored onto a sequence layout. */
+function viewportKeyFor(viewKey: string, sequence: boolean): string {
+  return sequence ? `${viewKey}::sequence` : viewKey
 }
 
 /** Half the on-screen width the inspector currently occupies, in px, or 0
@@ -148,6 +159,7 @@ function sameOverlayGeometry(a: Node, b: Node): boolean {
 
 function rebuildNodesWithOverlays(workspace: Workspace, view: View | undefined, nodes: Node[]): Node[] {
   const contentOnly = nodes.filter((n) => !isOverlayNode(n))
+  if (isSequenceView(view)) return contentOnly
   const previousOverlays = new Map(nodes.filter(isOverlayNode).map((n) => [n.id, n]))
   const boundaryClusters = view ? buildBoundaryLayoutClusters(workspace, view) : []
   const updatedGroups = buildGroupNodes(workspace, workspace.model.groups, contentOnly, boundaryClusters, { draggable: view?.locked !== true })
@@ -157,18 +169,6 @@ function rebuildNodesWithOverlays(workspace: Workspace, view: View | undefined, 
     return previous && sameOverlayGeometry(previous, overlay) ? previous : overlay
   })
   return [...overlays, ...contentOnly]
-}
-
-function carryForwardMeasurements(nodes: Node[], measuredNodes: Node[]): Node[] {
-  const measuredById = new Map<string, { width?: number; height?: number }>()
-  for (const node of measuredNodes) {
-    if (node.measured?.width && node.measured?.height) measuredById.set(node.id, node.measured)
-  }
-  if (measuredById.size === 0) return nodes
-  return nodes.map((node) => {
-    const measured = measuredById.get(node.id)
-    return measured ? { ...node, measured } : node
-  })
 }
 
 // Constant style for the zero-size SVG that holds the arrow marker definition.
@@ -190,6 +190,7 @@ export default function Canvas() {
   const storeSelectedGroupId = useWorkspaceStore((s) => s.selectedGroupId)
   const updateNodePosition = useWorkspaceStore((s) => s.updateNodePosition)
   const updateNodePositions = useWorkspaceStore((s) => s.updateNodePositions)
+  const setSequenceOrder = useWorkspaceStore((s) => s.setSequenceOrder)
   const syncAutoLayoutPositions = useWorkspaceStore((s) => s.syncAutoLayoutPositions)
   const addRelationship = useWorkspaceStore((s) => s.addRelationship)
   const reconnectRelationship = useWorkspaceStore((s) => s.reconnectRelationship)
@@ -212,7 +213,6 @@ export default function Canvas() {
   // In the read-only viewer with view mode turned off, nodes can be moved but
   // only locally — the store's readOnly guards drop the positions.
   const nodesDraggable = !viewMode
-  const relationshipsEditable = !readOnly && !viewMode
   const setCanvasGuideOpen = useWorkspaceStore((s) => s.setCanvasGuideOpen)
 
   const highlightFilters = useMemo<HighlightFilters>(() => ({
@@ -320,6 +320,9 @@ export default function Canvas() {
   }, [])
 
   const view = workspace && activeViewKey ? getActiveView(workspace, activeViewKey) : undefined
+  const sequence = isSequenceView(view)
+  // Sequence lifelines are derived from the steps: no drawing or reconnecting.
+  const relationshipsEditable = !readOnly && !viewMode && !sequence
 
   // Compute a stable numeric fingerprint of the view structure so that
   // viewCountMap only recomputes when views are actually added/removed or
@@ -357,6 +360,13 @@ export default function Canvas() {
 
   const { initialNodes, initialEdges } = useMemo(() => {
     if (!workspace || !view) return { initialNodes: [], initialEdges: [] }
+    if (isSequenceView(view)) {
+      const diagram = buildSequenceDiagram(workspace, view, highlightFilters, themeStyles)
+      return {
+        initialNodes: carryForwardMeasurements(diagram.nodes, reactFlowInstance.getNodes()),
+        initialEdges: diagram.edges,
+      }
+    }
     const direction = view.autoLayout?.direction ?? 'TB'
 
     // 1. Build nodes with raw positions from view. Deployment views resolve
@@ -417,7 +427,8 @@ export default function Canvas() {
   // the initial layout makes those siblings frozen, letting the bbox-park
   // heuristic in applyAutoLayout drop the new node next to existing content.
   useEffect(() => {
-    if (!view) return
+    // Sequence mode never writes view.elements x/y.
+    if (!view || sequence) return
     const updates = new Map<string, { x: number; y: number }>()
     for (const ve of view.elements) {
       if (ve.x !== undefined && ve.y !== undefined) continue
@@ -427,7 +438,7 @@ export default function Canvas() {
       }
     }
     if (updates.size > 0) syncAutoLayoutPositions(view.key, updates)
-  }, [initialNodes, view, syncAutoLayoutPositions])
+  }, [initialNodes, view, sequence, syncAutoLayoutPositions])
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
@@ -572,7 +583,7 @@ export default function Canvas() {
   }, [])
 
   useEffect(() => {
-    const signal = `${activeViewKey}:${view?.elements.length ?? 0}:${layoutVersion}`
+    const signal = `${activeViewKey}:${view?.elements.length ?? 0}:${layoutVersion}:${sequence ? 'sequence' : 'diagram'}`
     if (signal !== lastStructuralSignal.current) {
       const prevSignal = lastStructuralSignal.current
       lastStructuralSignal.current = signal
@@ -585,7 +596,7 @@ export default function Canvas() {
       // yet in this session, or when its content has changed (element count
       // or layout version) since the last fit.
       const viewKey = activeViewKey ?? ''
-      const viewSig = `${view?.elements.length ?? 0}:${layoutVersion}`
+      const viewSig = `${view?.elements.length ?? 0}:${layoutVersion}:${sequence ? 'sequence' : 'diagram'}`
       const lastFitSig = fittedSignaturesByView.current.get(viewKey)
 
       // View-switch detection: the viewKey portion of the signal changed.
@@ -595,7 +606,7 @@ export default function Canvas() {
       const prevViewKey = prevSignal ? prevSignal.split(':')[0] : ''
       const isViewSwitch = viewKey !== '' && prevViewKey !== viewKey
       if (isViewSwitch) {
-        const saved = loadViewport(workspaceRef.current?.name, viewKey)
+        const saved = loadViewport(workspaceRef.current?.name, viewportKeyFor(viewKey, sequence))
         if (saved) {
           // Mark this view as "fitted at this signature" so any subsequent
           // re-render of this effect within the same view doesn't kick off
@@ -641,12 +652,17 @@ export default function Canvas() {
           // its computed draggable flag (canvasBuilders.ts) but not the
           // structural signal above, so this is the only branch that ever
           // applies it to an already-mounted node.
-          return next ? { ...n, data: next.data, className: next.className, draggable: next.draggable } : n
+          if (!next) return n
+          // A lifeline reorder keeps the structural signal, so sequence nodes
+          // also take their column position and size from the rebuilt layout.
+          return sequence
+            ? { ...n, data: next.data, className: next.className, draggable: next.draggable, position: next.position, width: next.width, height: next.height }
+            : { ...n, data: next.data, className: next.className, draggable: next.draggable }
         })
       })
       requestAnimationFrame(rebuildOverlays)
     }
-  }, [initialNodes, initialEdges, setNodes, setEdges, fitContentNodes, rebuildOverlays, activeViewKey, view, layoutVersion, tryRestoreViewport])
+  }, [initialNodes, initialEdges, setNodes, setEdges, fitContentNodes, rebuildOverlays, activeViewKey, view, sequence, layoutVersion, tryRestoreViewport])
 
   // Reconcile RF's internal `selected` flag with the store. Without this, an
   // outside-click that clears the store selection (e.g. clicking a filter chip
@@ -783,7 +799,9 @@ export default function Canvas() {
         sourceNode.position.x + (sourceNode.measured?.width ?? 200) / 2 +
         targetNode.position.x + (targetNode.measured?.width ?? 200) / 2
       ) / 2
-      const midY = (
+      // A sequence message sits on its row, not between the lifeline headers.
+      const rowY = (edge.data as { rowY?: number } | undefined)?.rowY
+      const midY = typeof rowY === 'number' ? rowY : (
         sourceNode.position.y + (sourceNode.measured?.height ?? 100) / 2 +
         targetNode.position.y + (targetNode.measured?.height ?? 100) / 2
       ) / 2
@@ -889,6 +907,11 @@ export default function Canvas() {
     if (inspectorTimer.current) {
       clearTimeout(inspectorTimer.current)
       inspectorTimer.current = null
+    }
+    if (isSequenceView(viewRef.current)) {
+      // Lifelines slide horizontally only; the order is committed on drop.
+      setNodes((prev) => prev.map((n) => n.id === node.id ? { ...n, position: { x: node.position.x, y: 0 } } : n))
+      return
     }
     const ctx = overlayDragRef.current
     if (ctx && node.id === ctx.nodeId) {
@@ -1077,7 +1100,7 @@ export default function Canvas() {
     // the user's last pan/zoom instead of inheriting the prior view's state.
     const rf = rfInitInstance.current
     if (rf && activeViewKey) {
-      saveViewport(workspaceRef.current?.name, activeViewKey, rf.getViewport())
+      saveViewport(workspaceRef.current?.name, viewportKeyFor(activeViewKey, isSequenceView(viewRef.current)), rf.getViewport())
     }
   }, [activeViewKey])
 
@@ -1125,6 +1148,25 @@ export default function Canvas() {
 
   const onNodeDragStop = useCallback(
     (_event: MouseEvent | TouchEvent, node: Node) => {
+      const currentView = viewRef.current
+      if (currentView && isSequenceView(currentView)) {
+        const ids = reactFlowInstance.getNodes()
+          .filter((n) => n.type === 'sequenceParticipant')
+          .map((n) => n.id === node.id ? { id: n.id, x: node.position.x } : { id: n.id, x: n.position.x })
+          .sort((a, b) => a.x - b.x)
+          .map((n) => n.id)
+        const columns = new Map(initialNodes.map((n) => [n.id, n.position]))
+        const columnOrder = initialNodes.filter((n) => n.type === 'sequenceParticipant').map((n) => n.id)
+        if (ids.some((id, i) => id !== columnOrder[i])) setSequenceOrder(currentView.key, ids)
+        // Snap every lifeline back to its column; when the order changed, the
+        // rebuilt layout replaces these positions right after.
+        setNodes((prev) => prev.map((n) => {
+          const column = columns.get(n.id)
+          return column ? { ...n, position: column } : n
+        }))
+        setTimeout(() => { isDragging.current = false }, 50)
+        return
+      }
       let shouldRebuildOverlays = true
       const ctx = overlayDragRef.current
       if (ctx && node.id === ctx.nodeId) {
@@ -1158,7 +1200,7 @@ export default function Canvas() {
       // Reset drag flag slightly after stop so any trailing onSelectionChange is still suppressed
       setTimeout(() => { isDragging.current = false }, 50)
     },
-    [updateNodePosition, updateNodePositions, setNodes],
+    [updateNodePosition, updateNodePositions, setSequenceOrder, setNodes, reactFlowInstance, initialNodes],
   )
 
 
@@ -1312,6 +1354,28 @@ export default function Canvas() {
               orient="auto-start-reverse"
             >
               <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--canvas-selection, var(--color-accent))" />
+            </marker>
+            <marker
+              id="c4-arrow-open"
+              viewBox="0 0 10 10"
+              refX="10"
+              refY="5"
+              markerWidth={8}
+              markerHeight={8}
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10" fill="none" stroke="var(--canvas-edge, var(--color-edge))" strokeWidth={1.5} />
+            </marker>
+            <marker
+              id="c4-arrow-open-selected"
+              viewBox="0 0 10 10"
+              refX="10"
+              refY="5"
+              markerWidth={8}
+              markerHeight={8}
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10" fill="none" stroke="var(--canvas-selection, var(--color-accent))" strokeWidth={1.5} />
             </marker>
             <marker
               id="c4-dot"

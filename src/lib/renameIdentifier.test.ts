@@ -81,6 +81,14 @@ describe('renameElementId', () => {
     expect(node.containerInstances[0].containerId).toBe('frontend')
   })
 
+  it('renames the id inside every view sequenceOrder, keeping its position', () => {
+    const ws = load()
+    const flow = ws.views.dynamicViews[0]
+    flow.sequenceOrder = ['customer', 'webApp', 'shop']
+    renameElementId(ws, 'webApp', 'frontend')
+    expect(flow.sequenceOrder).toEqual(['customer', 'frontend', 'shop'])
+  })
+
   it('renames a deployment instance id', () => {
     const ws = load()
     renameElementId(ws, 'liveApp', 'prodApp')
@@ -162,6 +170,18 @@ describe('rekeySidecar', () => {
         },
       },
     })
+  })
+
+  it('keeps renderAs, renames or drops sequenceOrder ids, and keeps a view with only these fields', () => {
+    const seq: SidecarData = {
+      version: 1,
+      views: {
+        d1: { renderAs: 'sequence', sequenceOrder: ['a', 'gone', 'c'] },
+        d2: { sequenceOrder: ['gone'] },
+      },
+    }
+    const out = rekeySidecar(seq, new Map([['a', 'b']]), new Set(['gone']))
+    expect(out.views).toEqual({ d1: { renderAs: 'sequence', sequenceOrder: ['b', 'c'] } })
   })
 
   it('does not mutate the input', () => {

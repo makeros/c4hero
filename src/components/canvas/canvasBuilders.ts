@@ -55,7 +55,7 @@ export function getElementStyle(
 }
 
 /** Get the best matching relationship style based on tags */
-function getRelationshipStyle(
+export function getRelationshipStyle(
   tags: string[],
   styles: RelationshipStyle[],
 ): RelationshipStyle | undefined {

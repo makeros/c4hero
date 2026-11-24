@@ -63,6 +63,7 @@ export function renameElementId(ws: Workspace, oldId: string, newId: string): vo
     if (view.softwareSystemId) view.softwareSystemId = swap(view.softwareSystemId)
     if (view.containerId) view.containerId = swap(view.containerId)
     for (const el of view.elements) el.id = swap(el.id)
+    if (view.sequenceOrder) view.sequenceOrder = view.sequenceOrder.map(swap)
     for (const step of view.relationships) {
       if (step.sourceId) step.sourceId = swap(step.sourceId)
       if (step.destinationId) step.destinationId = swap(step.destinationId)
@@ -123,11 +124,16 @@ export function rekeySidecar(
     for (const [key, view] of Object.entries(sidecar.views)) {
       const entry: NonNullable<SidecarData['views']>[string] = {}
       if (view.locked) entry.locked = view.locked
+      if (view.renderAs) entry.renderAs = view.renderAs
+      const order = view.sequenceOrder
+        ?.filter(id => !removed.has(id))
+        .map(id => renames.get(id) ?? id)
+      if (order && order.length > 0) entry.sequenceOrder = order
       const viewElements = rekeyRecord(view.elements, renames, removed)
       if (viewElements) entry.elements = viewElements
       const edgeRoutes = rekeyEdgeRoutes(view.edgeRoutes, renames, removed)
       if (edgeRoutes) entry.edgeRoutes = edgeRoutes
-      if (entry.locked || entry.elements || entry.edgeRoutes) views[key] = entry
+      if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements || entry.edgeRoutes) views[key] = entry
     }
     if (Object.keys(views).length > 0) out.views = views
   }

@@ -11,7 +11,9 @@ import { useWorkspaceStore } from '@/store/workspace'
 import { useSettingsStore } from '@/store/settings'
 import { loadViewport, saveViewport } from '@/lib/viewportStorage'
 import type { Workspace } from '@/types/model'
+import { parseDSL } from '@/lib/dsl'
 import Canvas from './Canvas'
+import { carryForwardMeasurements } from './carryForwardMeasurements'
 
 // ─── jsdom stubs required by React Flow (official testing recipe) ─────
 
@@ -835,5 +837,235 @@ describe('Canvas read-only mode', () => {
     act(() => { rfStore!.getState().addSelectedNodes(['c1']) })
     await wait(200)
     expect(useWorkspaceStore.getState().selectedElementIds).toEqual(['c1'])
+  })
+})
+
+// ─── Sequence rendering ────────────────────────────────────────────────
+
+const SEQUENCE_DSL = `
+workspace {
+    model {
+        customer = person "Customer"
+        web = softwareSystem "Web"
+        api = softwareSystem "Api"
+        customer -> web "opens"
+        web -> api "requests"
+    }
+    views {
+        dynamic * "Flow" {
+            customer -> web "opens"
+            web -> api "requests"
+        }
+    }
+}
+`
+
+function seedSequence(renderAs: 'diagram' | 'sequence' = 'sequence') {
+  const { workspace, errors } = parseDSL(SEQUENCE_DSL)
+  expect(errors).toHaveLength(0)
+  const view = workspace.views.dynamicViews[0]
+  view.renderAs = renderAs === 'sequence' ? 'sequence' : undefined
+  // A model group covering every view element must not draw an overlay.
+  workspace.model.groups = [{ id: 'g1', name: 'Team A', elementIds: view.elements.map((e) => e.id) }]
+  workspace.name = 'T'
+  useWorkspaceStore.getState().loadWorkspace(workspace)
+  useWorkspaceStore.getState().setActiveView(view.key)
+  const ids = view.elements.map((e) => e.id)
+  return { key: view.key, ids }
+}
+
+describe('Canvas sequence view', () => {
+  it('renders participants and messages without group or boundary nodes, leaving view.elements untouched', async () => {
+    const { key } = seedSequence()
+    const before = JSON.stringify(
+      useWorkspaceStore.getState().workspace!.views.dynamicViews[0].elements.map((e) => [e.x, e.y]),
+    )
+    await renderCanvas()
+    await screen.findByText('Customer')
+    await wait(80)
+
+    const nodes = rf!.getNodes()
+    expect(nodes.length).toBe(3)
+    expect(nodes.every((n) => n.type === 'sequenceParticipant')).toBe(true)
+    expect(rf!.getEdges().length).toBe(2)
+    expect(rf!.getEdges().every((e) => e.type === 'sequenceMessage')).toBe(true)
+    expect(screen.queryByText('Team A')).toBeNull()
+    expect(document.querySelector('.react-flow__node[data-id^="group-"]')).toBeNull()
+    expect(document.querySelector('.react-flow__node[data-id^="__scope_boundary__"]')).toBeNull()
+
+    const view = useWorkspaceStore.getState().workspace!.views.dynamicViews.find((v) => v.key === key)!
+    expect(JSON.stringify(view.elements.map((e) => [e.x, e.y]))).toBe(before)
+  })
+
+  it('drops a participant by sorting on x, calling setSequenceOrder and never updateNodePosition', async () => {
+    const { key, ids } = seedSequence()
+    const setSequenceOrder = vi.fn()
+    const updateNodePosition = vi.fn()
+    const original = useWorkspaceStore.getState()
+    useWorkspaceStore.setState({ setSequenceOrder, updateNodePosition })
+    try {
+      await renderCanvas()
+      await screen.findByText('Customer')
+      await wait(80)
+      const st = rfStore!.getState()
+      const columns = rf!.getNodes().map((n) => ({ id: n.id, x: n.position.x })).sort((a, b) => a.x - b.x)
+      const first = rf!.getNode(columns[0].id)! as Node
+      const last = columns[columns.length - 1]
+
+      act(() => { st.onNodeDragStart!(mouseEvent('mousedown'), first, [first]) })
+      const moved = { ...first, position: { x: last.x + 10, y: 55 } } as Node
+      act(() => { st.onNodeDrag!(mouseEvent('mousemove'), moved, [moved]) })
+      // Pinned to the header row while dragging.
+      expect(rf!.getNode(first.id)!.position.y).toBe(0)
+      act(() => { st.onNodeDragStop!(mouseEvent('mouseup'), moved, [moved]) })
+
+      expect(updateNodePosition).not.toHaveBeenCalled()
+      expect(setSequenceOrder).toHaveBeenCalledTimes(1)
+      const expected = [...columns.slice(1).map((c) => c.id), first.id]
+      expect(setSequenceOrder).toHaveBeenCalledWith(key, expected)
+      expect(new Set(expected)).toEqual(new Set(ids))
+      // The order did not change in the (mocked) store, so the node snaps back.
+      await waitFor(() => expect(rf!.getNode(first.id)!.position).toEqual({ x: columns[0].x, y: 0 }))
+    } finally {
+      useWorkspaceStore.setState({
+        setSequenceOrder: original.setSequenceOrder,
+        updateNodePosition: original.updateNodePosition,
+      })
+    }
+  })
+
+  it('reorders the lifelines in the store and snaps the columns', async () => {
+    const { key } = seedSequence()
+    await renderCanvas()
+    await screen.findByText('Customer')
+    await wait(80)
+    const st = rfStore!.getState()
+    const columns = rf!.getNodes().map((n) => ({ id: n.id, x: n.position.x })).sort((a, b) => a.x - b.x)
+    const first = rf!.getNode(columns[0].id)! as Node
+    const moved = { ...first, position: { x: columns[2].x + 10, y: 0 } } as Node
+
+    act(() => { st.onNodeDragStart!(mouseEvent('mousedown'), first, [first]) })
+    act(() => { st.onNodeDragStop!(mouseEvent('mouseup'), moved, [moved]) })
+
+    const view = useWorkspaceStore.getState().workspace!.views.dynamicViews.find((v) => v.key === key)!
+    expect(view.sequenceOrder).toEqual([columns[1].id, columns[2].id, columns[0].id])
+    await waitFor(() => {
+      expect(rf!.getNode(columns[0].id)!.position.x).toBe(columns[2].x)
+      expect(rf!.getNode(columns[1].id)!.position.x).toBe(columns[0].x)
+    })
+  })
+
+  it('does not write sequenceOrder when a participant is dropped back in its own column', async () => {
+    const { key } = seedSequence()
+    const setSequenceOrder = vi.fn()
+    const original = useWorkspaceStore.getState()
+    useWorkspaceStore.setState({ setSequenceOrder })
+    try {
+      await renderCanvas()
+      await screen.findByText('Customer')
+      await wait(80)
+      const st = rfStore!.getState()
+      const columns = rf!.getNodes().map((n) => ({ id: n.id, x: n.position.x })).sort((a, b) => a.x - b.x)
+      const first = rf!.getNode(columns[0].id)! as Node
+      const jitter = { ...first, position: { x: first.position.x + 1, y: 0 } } as Node
+
+      act(() => { st.onNodeDragStart!(mouseEvent('mousedown'), first, [first]) })
+      act(() => { st.onNodeDragStop!(mouseEvent('mouseup'), jitter, [jitter]) })
+
+      expect(setSequenceOrder).not.toHaveBeenCalled()
+      expect(useWorkspaceStore.getState().workspace!.views.dynamicViews.find((v) => v.key === key)!.sequenceOrder).toBeUndefined()
+    } finally {
+      useWorkspaceStore.setState({ setSequenceOrder: original.setSequenceOrder })
+    }
+  })
+
+  it('lets pointer events through the participant wrapper so messages stay clickable', async () => {
+    seedSequence()
+    await renderCanvas()
+    await screen.findByText('Customer')
+    await wait(80)
+    for (const n of rf!.getNodes()) {
+      expect((rfNode(n.id) as HTMLElement).style.pointerEvents).toBe('none')
+    }
+  })
+
+  it('disables connecting and reconnecting', async () => {
+    seedSequence()
+    await renderCanvas()
+    await screen.findByText('Customer')
+    expect(rfStore!.getState().nodesConnectable).toBe(false)
+    expect(document.querySelector('.react-flow__edgeupdater')).toBeNull()
+  })
+
+  it('swaps node types when renderAs toggles', async () => {
+    const { key } = seedSequence('diagram')
+    await renderCanvas()
+    await screen.findByText('Customer')
+    expect(rf!.getNodes().every((n) => n.type !== 'sequenceParticipant')).toBe(true)
+
+    act(() => { useWorkspaceStore.getState().setViewRenderAs(key, 'sequence') })
+    await waitFor(() => {
+      expect(rf!.getNodes().length).toBe(3)
+      expect(rf!.getNodes().every((n) => n.type === 'sequenceParticipant')).toBe(true)
+    })
+
+    act(() => { useWorkspaceStore.getState().setViewRenderAs(key, 'diagram') })
+    await waitFor(() => {
+      expect(rf!.getNodes().some((n) => n.type === 'sequenceParticipant')).toBe(false)
+    })
+  })
+
+  it('carries a measurement forward only onto a node of the same type', () => {
+    const measured = { width: 777, height: 555 }
+    const previous = [
+      { id: 'a', type: 'sequenceParticipant', position: { x: 0, y: 0 }, data: {}, measured },
+      { id: 'b', type: 'c4Node', position: { x: 0, y: 0 }, data: {}, measured },
+    ] as Node[]
+    const next = [
+      { id: 'a', type: 'c4Node', position: { x: 0, y: 0 }, data: {} },
+      { id: 'b', type: 'c4Node', position: { x: 0, y: 0 }, data: {} },
+    ] as Node[]
+    const result = carryForwardMeasurements(next, previous)
+    expect(result[0].measured).toBeUndefined()
+    expect(result[1].measured).toEqual(measured)
+  })
+
+  it('saves the viewport under a per-mode key', async () => {
+    const { key } = seedSequence()
+    await renderCanvas()
+    await screen.findByText('Customer')
+    await act(async () => { rf!.setViewport({ x: 9, y: 8, zoom: 1.5 }) })
+    await waitFor(() => {
+      expect(loadViewport('T', `${key}::sequence`)).toMatchObject({ x: 9, y: 8, zoom: 1.5 })
+    })
+    // The diagram-mode key must not receive the sequence camera.
+    expect(loadViewport('T', key)).not.toMatchObject({ x: 9, y: 8, zoom: 1.5 })
+  })
+
+  it('centres a focused sequence message on its row', async () => {
+    seedSequence()
+    await renderCanvas()
+    await screen.findByText('Customer')
+    await wait(80)
+    const edge = rf!.getEdges()[0]
+    const rowY = (edge.data as { rowY: number }).rowY
+    const relId = (edge.data as { relationship: { id: string } }).relationship.id
+    act(() => { useWorkspaceStore.setState({ focusRelationshipId: relId }) })
+    await waitFor(() => expect(useWorkspaceStore.getState().focusRelationshipId).toBeNull(), { timeout: 3000 })
+    await wait(400) // let the 300ms center animation finish
+    const vp = rf!.getViewport()
+    const centreY = (rfStore!.getState().height / 2 - vp.y) / vp.zoom
+    expect(centreY).toBeCloseTo(rowY, 0)
+  })
+})
+
+describe('Canvas marker defs', () => {
+  it('defines the open arrow markers used by sequence messages', async () => {
+    seed('cont')
+    await renderCanvas()
+    const defs = document.getElementById('c4-marker-defs')!
+    expect(defs.querySelector('marker#c4-arrow-open')).not.toBeNull()
+    expect(defs.querySelector('marker#c4-arrow-open-selected')).not.toBeNull()
+    expect(defs.querySelector('marker#c4-arrow-open path')!.getAttribute('fill')).toBe('none')
   })
 })

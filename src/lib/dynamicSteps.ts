@@ -18,6 +18,11 @@ export function eligibleStepElements(ws: Workspace, view: View): ModelElement[] 
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** True for a dynamic view the user chose to draw as a sequence diagram. */
+export function isSequenceView(view: View | undefined): boolean {
+  return view?.type === 'dynamic' && view.renderAs === 'sequence'
+}
+
 /** Canvas edge id for a dynamic step. Steps are keyed by INDEX, not order:
  *  parallel branches can legally repeat both the relationship and the order
  *  number, and several steps may share one model relationship. */

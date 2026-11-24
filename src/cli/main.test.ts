@@ -110,6 +110,20 @@ describe('command groups end to end', () => {
     expect(dsl()).not.toContain('Billing Service')
   })
 
+  it('rename-id keeps the renamed participant in the saved sequenceOrder', async () => {
+    expect((await c4('view', 'add', '--type', 'dynamic', '--scope', 'platform', '--key', 'Flow')).code).toBe(0)
+    expect((await c4('step', 'add', '--view', 'Flow', '--from', 'customer', '--to', 'apiGateway', '--description', 'Visits')).code).toBe(0)
+    expect((await c4('step', 'add', '--view', 'Flow', '--from', 'apiGateway', '--to', 'orderService', '--description', 'Calls')).code).toBe(0)
+    const sidecarPath = path.join(dir, 'workspace.c4hero.json')
+    writeFileSync(sidecarPath, JSON.stringify({
+      version: 1,
+      views: { Flow: { renderAs: 'sequence', sequenceOrder: ['orderService', 'apiGateway', 'customer'] } },
+    }))
+    expect((await c4('rename-id', 'apiGateway', 'shopApi')).code).toBe(0)
+    const saved = JSON.parse(readFileSync(sidecarPath, 'utf8'))
+    expect(saved.views.Flow.sequenceOrder).toEqual(['orderService', 'shopApi', 'customer'])
+  })
+
   it('relationships: relate, update-rel, unrelate', async () => {
     expect((await c4('relate', 'customer', 'orderService', '--description', 'Orders')).code).toBe(0)
     expect((await c4('update-rel', 'customer->orderService', '--match', 'Orders', '--description', 'Places orders')).code).toBe(0)

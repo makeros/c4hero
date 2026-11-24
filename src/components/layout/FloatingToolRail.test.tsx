@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { useWorkspaceStore } from '@/store/workspace'
 import { useAiSettingsStore } from '@/store/ai-settings'
 import { fitContentNodesToViewport } from '@/lib/fitViewport'
 import type { Workspace } from '@/types/model'
+import { parseDSL } from '@/lib/dsl'
 import FloatingToolRail from './FloatingToolRail'
 
 vi.mock('@xyflow/react', () => ({
@@ -65,6 +66,33 @@ beforeEach(() => {
   })
   setAiKey('')
 })
+
+
+const SEQ_DSL = `workspace {
+  model {
+    user = person "User"
+    sys = softwareSystem "Sys" {
+      web = container "Web"
+      api = container "Api"
+    }
+    user -> web "Opens app"
+    web -> api "Calls"
+  }
+  views {
+    container sys "Containers" { include * }
+    dynamic sys "Flow" {
+      user -> web "Opens app"
+      web -> api "Calls"
+    }
+  }
+}`
+
+function loadSeq() {
+  const { workspace, errors } = parseDSL(SEQ_DSL)
+  expect(errors).toHaveLength(0)
+  useWorkspaceStore.getState().loadWorkspace(workspace)
+  return { dynKey: workspace.views.dynamicViews[0].key, containerKey: workspace.views.containerViews[0].key }
+}
 
 describe('FloatingToolRail', () => {
   it('renders nothing without a workspace', () => {
@@ -230,6 +258,41 @@ describe('FloatingToolRail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Canvas settings' }))
     expect(useWorkspaceStore.getState().canvasSettingsOpen).toBe(true)
     expect(screen.getByTestId('canvas-settings-dialog')).toBeTruthy()
+  })
+
+  describe('sequence view', () => {
+    it('keeps the rail button enabled in sequence mode, with direction options disabled', () => {
+      const { dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(dynKey)
+      render(<FloatingToolRail />)
+      expect((screen.getByRole('button', { name: 'Auto-arrange' }) as HTMLButtonElement).disabled).toBe(false)
+
+      act(() => useWorkspaceStore.getState().setViewRenderAs(dynKey, 'sequence'))
+      const btn = screen.getByRole('button', { name: 'Auto-arrange (not used in sequence view)' }) as HTMLButtonElement
+      expect(btn.disabled).toBe(false)
+      fireEvent.click(btn)
+      expect(screen.getByRole('menu')).toBeTruthy()
+      for (const name of ['Top to bottom', 'Left to right', 'Bottom to top', 'Right to left']) {
+        expect((screen.getByRole('button', { name: new RegExp(name) }) as HTMLButtonElement).disabled).toBe(true)
+      }
+
+      fireEvent.click(btn)
+      act(() => useWorkspaceStore.getState().setViewRenderAs(dynKey, 'diagram'))
+      expect((screen.getByRole('button', { name: 'Auto-arrange' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('toggles the view lock from the flyout in sequence mode', () => {
+      const { dynKey } = loadSeq()
+      useWorkspaceStore.getState().setActiveView(dynKey)
+      act(() => useWorkspaceStore.getState().setViewRenderAs(dynKey, 'sequence'))
+      render(<FloatingToolRail />)
+      const dyn = () => useWorkspaceStore.getState().workspace!.views.dynamicViews[0]
+      fireEvent.click(screen.getByRole('button', { name: 'Auto-arrange (not used in sequence view)' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Lock view layout' }))
+      expect(dyn().locked).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Unlock view layout' }))
+      expect(dyn().locked).toBeFalsy()
+    })
   })
 
   describe('readOnly', () => {

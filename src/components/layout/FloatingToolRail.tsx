@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useReactFlow } from '@xyflow/react'
 import { useWorkspaceStore, getActiveView } from '@/store/workspace'
+import { isSequenceView } from '@/lib/dynamicSteps'
 import type { LayoutDirection } from '@/types/model'
 import {
   Plus,
@@ -139,6 +140,7 @@ export default function FloatingToolRail() {
   const currentDirection = view?.autoLayout?.direction ?? 'TB'
   const lockedCount = view?.elements.filter((el) => el.locked).length ?? 0
   const viewLocked = view?.locked === true
+  const sequenceMode = isSequenceView(view)
 
   function handleAutoArrange(direction?: LayoutDirection) {
     if (!activeViewKey) return
@@ -260,7 +262,7 @@ export default function FloatingToolRail() {
         <RailBtn
           ref={arrangeBtnRef}
           icon={<LayoutDashboard size={16} />}
-          label={viewLocked ? 'Auto-arrange (view layout locked)' : 'Auto-arrange'}
+          label={sequenceMode ? 'Auto-arrange (not used in sequence view)' : viewLocked ? 'Auto-arrange (view layout locked)' : 'Auto-arrange'}
           active={arrangePanelOpen}
           expanded={arrangePanelOpen}
           onClick={() => { setArrangePanelOpen((o) => !o); setAddPanelOpen(false) }}
@@ -303,8 +305,8 @@ export default function FloatingToolRail() {
                   key={dir}
                   className="flyout-item"
                   data-active={currentDirection === dir}
-                  disabled={viewLocked}
-                  title={viewLocked ? 'View layout is locked' : undefined}
+                  disabled={viewLocked || sequenceMode}
+                  title={sequenceMode ? 'Auto-arrange (not used in sequence view)' : viewLocked ? 'View layout is locked' : undefined}
                   onClick={() => handleAutoArrange(dir)}
                 >
                   <span style={{ color: currentDirection === dir ? 'var(--color-accent)' : 'var(--color-text-muted)', display: 'flex' }}>
@@ -436,8 +438,9 @@ const RailBtn = forwardRef<HTMLButtonElement, {
   color?: string
   active?: boolean
   expanded?: boolean
+  disabled?: boolean
   onClick?: () => void
-}>(function RailBtn({ icon, label, color, active, expanded, onClick }, ref) {
+}>(function RailBtn({ icon, label, color, active, expanded, disabled, onClick }, ref) {
   return (
     <button
       ref={ref}
@@ -445,6 +448,7 @@ const RailBtn = forwardRef<HTMLButtonElement, {
       aria-label={label}
       aria-expanded={expanded}
       aria-haspopup={expanded !== undefined ? 'true' : undefined}
+      disabled={disabled}
       onClick={onClick}
       className="hover-lift-inactive"
       data-active={active ? 'true' : undefined}
@@ -460,7 +464,8 @@ const RailBtn = forwardRef<HTMLButtonElement, {
         margin: '1px 0',
         ...(active ? { background: 'var(--color-accent-active)' } : {}),
         color: active ? 'var(--color-accent)' : color ?? 'var(--color-text-muted)',
-        cursor: onClick ? 'pointer' : 'default',
+        cursor: disabled ? 'not-allowed' : onClick ? 'pointer' : 'default',
+        ...(disabled ? { opacity: 0.4 } : {}),
         transition: 'background 0.12s, color 0.12s',
         border: 'none',
       }}

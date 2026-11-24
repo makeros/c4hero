@@ -8,6 +8,7 @@ import { isAgentTerminalAvailable } from '@/lib/agentTerminal/availability'
 import { onInsertText } from '@/lib/agentTerminal/agentTerminalBus'
 import type { ReactFlowInstance } from '@xyflow/react'
 import type { Workspace } from '@/types/model'
+import { parseDSL } from '@/lib/dsl'
 
 vi.mock('@/lib/fileIO', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/fileIO')>()
@@ -101,6 +102,27 @@ function makeWorkspace(): Workspace {
   }
 }
 
+
+const SEQ_DSL = `workspace {
+  model {
+    user = person "User"
+    sys = softwareSystem "Sys" {
+      web = container "Web"
+      api = container "Api"
+    }
+    user -> web "Opens app"
+    web -> api "Calls"
+  }
+  views {
+    container sys "Containers" { include * }
+    dynamic sys "Flow" {
+      user -> web "Opens app"
+      web -> api "Calls"
+    }
+  }
+}`
+
+
 function store() {
   return useWorkspaceStore.getState()
 }
@@ -112,6 +134,7 @@ function command(id: string, reactFlow: ReactFlowInstance | null = null): Comman
 }
 
 beforeEach(() => {
+  store().setReadOnly(false)
   store().loadWorkspace(makeWorkspace())
   useWorkspaceStore.setState({
     searchOpen: false,
@@ -307,6 +330,47 @@ describe('view commands', () => {
   it('auto-arrange is disabled without an active view', () => {
     store().closeWorkspace()
     expect(command('auto-arrange').when!()).toBe(false)
+  })
+
+  describe('toggle-sequence-diagram', () => {
+    function useDynamicView() {
+      const { workspace } = parseDSL(SEQ_DSL)
+      store().loadWorkspace(workspace)
+      store().setActiveView(workspace.views.dynamicViews[0].key)
+    }
+    const flow = () => store().workspace!.views.dynamicViews[0]
+
+    it('is unavailable on non-dynamic views and available on dynamic ones', () => {
+      expect(command('toggle-sequence-diagram').when!()).toBe(false)
+      useDynamicView()
+      expect(command('toggle-sequence-diagram').when!()).toBe(true)
+    })
+
+    it('has the expected keywords', () => {
+      expect(command('toggle-sequence-diagram').keywords).toEqual(
+        expect.arrayContaining(['sequence', 'uml', 'lifeline', 'dynamic']),
+      )
+    })
+
+    it('flips renderAs and its label follows state, also in read-only', () => {
+      useDynamicView()
+      const cmd = command('toggle-sequence-diagram')
+      expect(cmd.label).toBe('Show as sequence diagram')
+      cmd.execute()
+      expect(flow().renderAs).toBe('sequence')
+      expect(cmd.label).toBe('Show as diagram')
+      store().setReadOnly(true)
+      cmd.execute()
+      expect(flow().renderAs).toBeUndefined()
+      expect(cmd.label).toBe('Show as sequence diagram')
+    })
+
+    it('hides auto-arrange while the view is drawn as a sequence', () => {
+      useDynamicView()
+      expect(command('auto-arrange').when!()).toBe(true)
+      store().setViewRenderAs(flow().key, 'sequence')
+      expect(command('auto-arrange').when!()).toBe(false)
+    })
   })
 
   it('toggle-highlighter opens and closes the highlighter facet', () => {
