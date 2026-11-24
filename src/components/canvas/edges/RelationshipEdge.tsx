@@ -11,7 +11,10 @@ import {
 import type { Relationship, RelationshipStyle } from '@/types/model'
 import DocumentIndicator from '../DocumentIndicator'
 import { useSettingsStore } from '@/store/settings'
+import { useWorkspaceStore, getActiveView } from '@/store/workspace'
 import { getEdgeLabelDensity, getStepBadgePosition, truncateEdgeLabel } from './relationshipEdgeLabels'
+import { getOrthogonalMiddleSegment } from './orthogonalRoute'
+import OrthogonalSegmentHandle from './OrthogonalSegmentHandle'
 
 interface RelationshipEdgeData {
   relationship: Relationship
@@ -20,6 +23,8 @@ interface RelationshipEdgeData {
   order?: string
   /** Dynamic views: per-step description overriding the model relationship's. */
   stepDescription?: string
+  /** Orthogonal edges: the hand-adjusted middle-segment position (0–1). */
+  stepPosition?: number
 }
 
 const FULL_LABEL_MAX_WIDTH = 200
@@ -68,6 +73,29 @@ function RelationshipEdge({
   const [sourceX, sourceY] = snapToNode(rawSrcX, rawSrcY, sourcePosition, SRC_OFFSET)
   const [targetX, targetY] = snapToNode(rawTgtX, rawTgtY, targetPosition, TGT_OFFSET)
 
+  // Live preview while the middle segment is being dragged; the store only
+  // hears about the final position, as one undo step.
+  const [dragStepPosition, setDragStepPosition] = useState<number | null>(null)
+  const stepPosition = dragStepPosition ?? data?.stepPosition
+  // A committed drag lands back here as new edge data; only then drop the
+  // preview, so the segment never flashes back to its old position.
+  // (React's "adjust state when a prop changes" pattern, applied in render.)
+  const storedStepPosition = data?.stepPosition
+  const [seenStepPosition, setSeenStepPosition] = useState(storedStepPosition)
+  if (seenStepPosition !== storedStepPosition) {
+    setSeenStepPosition(storedStepPosition)
+    setDragStepPosition(null)
+  }
+  // Route editing follows the same rules as node dragging: not in the
+  // read-only viewer, not in view mode, not in a locked view.
+  const routeEditable = useWorkspaceStore((s) => {
+    if (s.readOnly || s.viewMode || !s.workspace || !s.activeViewKey) return false
+    return getActiveView(s.workspace, s.activeViewKey)?.locked !== true
+  })
+  const middleSegment = lineStyle === 'Orthogonal'
+    ? getOrthogonalMiddleSegment({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, stepPosition })
+    : null
+
   // Choose path function based on lineStyle
   let edgePath: string
   let labelX: number
@@ -82,6 +110,7 @@ function RelationshipEdge({
       sourceX, sourceY, targetX, targetY,
       sourcePosition, targetPosition,
       borderRadius: 20,
+      stepPosition,
     })
   } else {
     // Default: Curved (bezier)
@@ -154,6 +183,14 @@ function RelationshipEdge({
         markerStart={emphasized ? 'url(#c4-dot-selected)' : 'url(#c4-dot)'}
         markerEnd={emphasized ? 'url(#c4-arrow-selected)' : 'url(#c4-arrow)'}
       />
+      {emphasized && routeEditable && middleSegment && (
+        <OrthogonalSegmentHandle
+          edgeId={id}
+          segment={middleSegment}
+          hasRoute={data?.stepPosition !== undefined}
+          onPreview={setDragStepPosition}
+        />
+      )}
       {/* Dynamic-view interaction order badge — a numbered chip near the edge's start. */}
       {order && (
         <EdgeLabelRenderer>

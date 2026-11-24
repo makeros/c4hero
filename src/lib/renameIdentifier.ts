@@ -84,8 +84,27 @@ function rekeyRecord<T>(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Move sidecar entries (element/relationship records and per-view node
- *  positions and locks) from old ids to new ids and drop removed ids.
+/** Edge routes are keyed by canvas edge id: a relationship id, or
+ *  `relId#stepIndex` for a dynamic-view step. Rekey by the relationship part. */
+function rekeyEdgeRoutes<T>(
+  record: Record<string, T> | undefined,
+  renames: ReadonlyMap<string, string>,
+  removed: ReadonlySet<string>,
+): Record<string, T> | undefined {
+  if (!record) return undefined
+  const out: Record<string, T> = {}
+  for (const [key, value] of Object.entries(record)) {
+    const hash = key.lastIndexOf('#')
+    const relId = hash >= 0 ? key.slice(0, hash) : key
+    const suffix = hash >= 0 ? key.slice(hash) : ''
+    if (removed.has(relId)) continue
+    out[(renames.get(relId) ?? relId) + suffix] = value
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** Move sidecar entries (element/relationship records, per-view node
+ *  positions and locks, and per-view edge routes) from old ids to new ids and drop removed ids.
  *  View keys are not element ids and are left alone. Pure: returns a new
  *  object. */
 export function rekeySidecar(
@@ -106,7 +125,9 @@ export function rekeySidecar(
       if (view.locked) entry.locked = view.locked
       const viewElements = rekeyRecord(view.elements, renames, removed)
       if (viewElements) entry.elements = viewElements
-      if (entry.locked || entry.elements) views[key] = entry
+      const edgeRoutes = rekeyEdgeRoutes(view.edgeRoutes, renames, removed)
+      if (edgeRoutes) entry.edgeRoutes = edgeRoutes
+      if (entry.locked || entry.elements || entry.edgeRoutes) views[key] = entry
     }
     if (Object.keys(views).length > 0) out.views = views
   }

@@ -686,6 +686,8 @@ export function buildEdges(
         highlighted,
         order: e.order,
         stepDescription: e.stepDescription,
+        // Orthogonal edges only: the hand-adjusted middle-segment position.
+        stepPosition: view.edgeRoutes?.[e.edgeId]?.stepPosition,
       },
       className,
     })

@@ -1,7 +1,8 @@
 import type { Workspace } from '@/types/model'
 import { downloadBlob } from '@/lib/exportUtils'
 import { createLogger } from '@/lib/logger'
-import { isFiniteNumber, isNonEmptyString, isRecord, isStringArray, isStringRecord } from '@/lib/guards'
+import { isFiniteNumber, isNonEmptyString, isRecord, isRecordOf, isStringArray, isStringRecord } from '@/lib/guards'
+import { isEdgeRoute } from '@/lib/edgeRoutes'
 import { sidecarName } from '@/lib/sidecar'
 import { safeSuggestedDslName } from '@/lib/filenames'
 import { readJSON, writeJSON, writeString, removeKey } from '@/lib/safeStorage'
@@ -351,6 +352,7 @@ function isViewShape(value: unknown): boolean {
   if ('description' in value && value.description !== undefined && typeof value.description !== 'string') return false
   if ('softwareSystemId' in value && value.softwareSystemId !== undefined && typeof value.softwareSystemId !== 'string') return false
   if ('containerId' in value && value.containerId !== undefined && typeof value.containerId !== 'string') return false
+  if ('edgeRoutes' in value && value.edgeRoutes !== undefined && !isRecordOf(value.edgeRoutes, isEdgeRoute)) return false
   if ('autoLayout' in value && value.autoLayout !== undefined) {
     if (!isRecord(value.autoLayout)) return false
     if (!['TB', 'BT', 'LR', 'RL'].includes(String(value.autoLayout.direction))) return false

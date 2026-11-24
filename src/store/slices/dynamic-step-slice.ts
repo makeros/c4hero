@@ -3,6 +3,7 @@ import type { WorkspaceState } from '../workspace-types'
 import type { Relationship } from '@/types/model'
 import { nanoid, pushUndoSnapshot } from '../internals'
 import { allViewsOf, elementExists, findViewHelper, normalizeDynamicView } from '../workspace-helpers'
+import { remapStepRoutes } from '@/lib/edgeRoutes'
 
 export type DynamicStepSlice = Pick<WorkspaceState,
   | 'addDynamicStep' | 'updateDynamicStepDescription'
@@ -109,6 +110,7 @@ export const createDynamicStepSlice: StateCreator<
     pushUndoSnapshot(s)
     const steps = view.relationships
     ;[steps[stepIndex], steps[target]] = [steps[target], steps[stepIndex]]
+    remapStepRoutes(view, (i) => (i === stepIndex ? target : i === target ? stepIndex : i))
     normalizeDynamicView(s.workspace, view)
   }),
 
@@ -120,6 +122,7 @@ export const createDynamicStepSlice: StateCreator<
     if (stepIndex < 0 || stepIndex >= view.relationships.length) return
     pushUndoSnapshot(s)
     view.relationships.splice(stepIndex, 1)
+    remapStepRoutes(view, (i) => (i === stepIndex ? undefined : i > stepIndex ? i - 1 : i))
     normalizeDynamicView(s.workspace, view)
     s.layoutVersion += 1
   }),

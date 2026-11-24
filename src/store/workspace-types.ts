@@ -247,6 +247,9 @@ export interface WorkspaceState extends UndoState {
   /** Lock or unlock a whole view's layout: Auto-arrange and direction changes
    *  become no-ops and nothing can be dragged. Element locks are unaffected. */
   setViewLocked: (viewKey: string, locked: boolean) => void
+  /** Set (or, with undefined, reset) the hand-adjusted middle-segment position
+   *  of one orthogonal edge in a view. One undo step per call. */
+  setEdgeRoute: (viewKey: string, edgeId: string, stepPosition: number | undefined) => void
 
   // Layout epoch — increments on explicit relayout/direction change so Canvas can refit
   layoutVersion: number

@@ -138,6 +138,32 @@ describe('rekeySidecar', () => {
     })
   })
 
+  it('rekeys edge routes by their relationship id, keeping step suffixes', () => {
+    const out = rekeySidecar({
+      version: 1,
+      views: {
+        v1: {
+          edgeRoutes: {
+            r1: { stepPosition: 0.2 },
+            'r1#3': { stepPosition: 0.3 },
+            gone: { stepPosition: 0.4 },
+            'gone#0': { stepPosition: 0.5 },
+            r2: { stepPosition: 0.6 },
+          },
+        },
+      },
+    }, new Map([['r1', 'renamed']]), new Set(['gone']))
+    expect(out.views).toEqual({
+      v1: {
+        edgeRoutes: {
+          renamed: { stepPosition: 0.2 },
+          'renamed#3': { stepPosition: 0.3 },
+          r2: { stepPosition: 0.6 },
+        },
+      },
+    })
+  })
+
   it('does not mutate the input', () => {
     const copy = structuredClone(sidecar)
     rekeySidecar(sidecar, new Map([['a', 'b']]), new Set(['gone']))

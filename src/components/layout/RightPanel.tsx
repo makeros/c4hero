@@ -13,6 +13,7 @@ import DocumentsTab from './right-panel/DocumentsTab'
 import IdChip from './right-panel/IdChip'
 import { relationshipRef } from '@/lib/itemRef'
 import { stepForEdge } from '@/lib/dynamicSteps'
+import { useSettingsStore } from '@/store/settings'
 import { useAiProvider } from '@/store/ai-settings'
 import { suggestFieldValue, suggestTags } from '@/lib/ai'
 
@@ -530,6 +531,9 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
   const activeViewKey = useWorkspaceStore((s) => s.activeViewKey)
   const selectedEdgeId = useWorkspaceStore((s) => s.selectedEdgeId)
   const updateStepDescription = useWorkspaceStore((s) => s.updateDynamicStepDescription)
+  const setEdgeRoute = useWorkspaceStore((s) => s.setEdgeRoute)
+  const viewMode = useWorkspaceStore((s) => s.viewMode)
+  const globalLineStyle = useSettingsStore((s) => s.globalLineStyle)
 
   // In a dynamic view several steps can map onto one model relationship
   // (Structurizr matches a step to an existing relationship). The clicked
@@ -538,6 +542,12 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
   const activeView = workspace && activeViewKey ? getActiveView(workspace, activeViewKey) : undefined
   const stepSel = stepForEdge(activeView, relationship.id, selectedEdgeId)
   const step = stepSel?.step
+  // The canvas edge this inspector describes: the clicked edge, or the
+  // relationship's own edge when it was selected some other way.
+  const routeEdgeId = selectedEdgeId ?? relationship.id
+  const hasCustomRoute = activeView?.edgeRoutes?.[routeEdgeId] !== undefined
+  const routeEditable = !readOnly && !viewMode && activeView?.locked !== true
+  const drawnOrthogonal = (globalLineStyle ?? relationship.lineStyle) === 'Orthogonal'
   const sharedStepCount = step && activeView
     ? activeView.relationships.filter((r) => r.id === relationship.id).length
     : 0
@@ -700,6 +710,25 @@ function RelationshipProperties({ relationship, onClose }: { relationship: Relat
               )
             })}
           </div>
+          {activeView && routeEditable && (hasCustomRoute || drawnOrthogonal) && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--color-text-muted)' }} data-testid="edge-route">
+              <span>
+                {hasCustomRoute
+                  ? 'Custom route in this view.'
+                  : 'Drag the handle on the selected line to move its middle segment.'}
+              </span>
+              {hasCustomRoute && (
+                <button
+                  type="button"
+                  onClick={() => setEdgeRoute(activeView.key, routeEdgeId, undefined)}
+                  className="shrink-0 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-[var(--color-surface-3)]"
+                  style={{ color: 'var(--color-accent)' }}
+                >
+                  Reset route
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div>
           <FieldLabel>URL</FieldLabel>

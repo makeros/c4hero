@@ -624,8 +624,15 @@ export default function Canvas() {
     } else {
       // Non-structural change (e.g. new relationship, style update, rename,
       // lock toggle). Only update edges and refresh node data without
-      // replacing positions.
-      setEdges(initialEdges)
+      // replacing positions. Carry RF's selection over: the rebuilt edges come
+      // without it, and the selection-reconcile effect below only runs when the
+      // store's selection changes — so an edit made on a selected edge (e.g.
+      // dragging its route) would otherwise drop the highlight.
+      setEdges((prev) => {
+        const selectedIds = new Set(prev.filter((e) => e.selected).map((e) => e.id))
+        if (selectedIds.size === 0) return initialEdges
+        return initialEdges.map((e) => (selectedIds.has(e.id) ? { ...e, selected: true } : e))
+      })
       setNodes((prev) => {
         const byId = new Map(initialNodes.map(n => [n.id, n]))
         return prev.map(n => {

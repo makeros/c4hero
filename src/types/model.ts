@@ -178,6 +178,14 @@ export interface RelationshipInView {
   description?: string
 }
 
+/** A hand-adjusted route for one orthogonal edge in one view. `stepPosition`
+ *  places the edge's middle segment as a fraction (0–1) of the way from the
+ *  source to the target, so the route follows its nodes when they move.
+ *  A c4hero concept persisted in the sidecar, not the DSL. */
+export interface EdgeRoute {
+  stepPosition: number
+}
+
 export interface AutoLayout {
   direction: LayoutDirection
   rankSeparation?: number
@@ -208,6 +216,9 @@ export interface View {
   environment?: string
   elements: ElementInView[]
   relationships: RelationshipInView[]
+  /** Hand-adjusted orthogonal routes, keyed by canvas edge id (the
+   *  relationship id, or `relId#stepIndex` for a dynamic-view step). */
+  edgeRoutes?: Record<string, EdgeRoute>
   autoLayout?: AutoLayout
 }
 

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Adjustable orthogonal routes.** Selecting an orthogonal relationship shows
+  a grip on its middle segment; drag it (or use the arrow keys) to slide the
+  segment toward the source or the target, and double-click it or use
+  **Reset route** in the inspector to go back to the default. Routes are saved
+  per view in the `.c4hero.json` sidecar as a fraction of the distance between
+  the nodes, so they follow the nodes when they move. Auto-arrange clears them,
+  and they can't be edited in a locked view, in view mode or in the read-only
+  viewer.
+
 - **View mode.** An eye icon on the left tool rail switches the canvas to
   pan, zoom and click-to-select only: nodes, groups and deployment boundaries
   can't be dragged, and relationships can't be drawn or reconnected; a drag

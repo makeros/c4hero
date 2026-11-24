@@ -1,7 +1,8 @@
-import type { Workspace, ElementStatus, LineStyle } from '@/types/model'
+import type { Workspace, ElementStatus, LineStyle, EdgeRoute } from '@/types/model'
 import { allViewsOf } from '@/store/workspace-helpers'
 import { createLogger } from '@/lib/logger'
 import { isFiniteNumber, isRecord, isRecordOf } from '@/lib/guards'
+import { isEdgeRoute, sanitizeEdgeRoutes } from '@/lib/edgeRoutes'
 
 const VALID_STATUSES: ReadonlySet<string> = new Set<ElementStatus>(['Live', 'Planned', 'Deprecated', 'Removed'])
 const VALID_LINE_STYLES: ReadonlySet<string> = new Set<LineStyle>(['Curved', 'Straight', 'Orthogonal'])
@@ -39,6 +40,8 @@ interface SidecarView {
   /** View-level layout lock (freezes Auto-arrange + dragging for the view). */
   locked?: boolean
   elements?: Record<string, SidecarViewElement>
+  /** Hand-adjusted orthogonal edge routes, keyed by canvas edge id. */
+  edgeRoutes?: Record<string, EdgeRoute>
 }
 
 export interface SidecarData {
@@ -74,6 +77,7 @@ function isSidecarView(value: unknown): value is SidecarView {
   if (!isRecord(value)) return false
   if ('locked' in value && value.locked !== undefined && typeof value.locked !== 'boolean') return false
   if ('elements' in value && value.elements !== undefined && !isRecordOf(value.elements, isSidecarViewElement)) return false
+  if ('edgeRoutes' in value && value.edgeRoutes !== undefined && !isRecordOf(value.edgeRoutes, isEdgeRoute)) return false
   return true
 }
 
@@ -95,8 +99,8 @@ export function extractSidecar(workspace: Workspace): SidecarData | null {
   // SidecarElement + SidecarRelationship readers in applySidecar are kept for backward-compat
   // migration of existing sidecar files written by older versions of c4hero.
 
-  // Views: hand-placed and locked elements, plus the view-level layout lock.
-  // A lock is worth persisting on its own — it survives a re-layout, so it
+  // Views: hand-placed and locked elements, the view-level layout lock and
+  // hand-adjusted edge routes. A lock is worth persisting on its own — it survives a re-layout, so it
   // has to survive a reload.
   const views: Record<string, SidecarView> = {}
   for (const view of allViewsOf(workspace)) {
@@ -118,7 +122,12 @@ export function extractSidecar(workspace: Workspace): SidecarData | null {
       hasData = true
     }
     if (Object.keys(viewElements).length > 0) entry.elements = viewElements
-    if (entry.locked || entry.elements) views[view.key] = entry
+    const edgeRoutes = sanitizeEdgeRoutes(view.edgeRoutes)
+    if (edgeRoutes) {
+      entry.edgeRoutes = edgeRoutes
+      hasData = true
+    }
+    if (entry.locked || entry.elements || entry.edgeRoutes) views[view.key] = entry
   }
   if (Object.keys(views).length > 0) sidecar.views = views
 
@@ -177,6 +186,8 @@ export function applySidecar(workspace: Workspace, sidecar: SidecarData): void {
       const viewData = sidecar.views[view.key]
       if (!viewData) continue
       if (viewData.locked) view.locked = true
+      const edgeRoutes = sanitizeEdgeRoutes(viewData.edgeRoutes)
+      if (edgeRoutes) view.edgeRoutes = edgeRoutes
       if (!viewData.elements) continue
       for (const el of view.elements) {
         const elData = viewData.elements[el.id]

@@ -5,6 +5,7 @@ import type { View } from '@/types/model'
 import { nanoid, pushUndoSnapshot } from '../internals'
 import { findViewHelper, VIEW_ARRAY_KEYS, appendScopedView } from '../workspace-helpers'
 import { getFirstViewKey, getFocalScopeId } from '../workspace-selectors'
+import { clampStepPosition, DEFAULT_STEP_POSITION, isSafeRouteKey } from '@/lib/edgeRoutes'
 
 /** View management: create / delete / rename / duplicate views, plus the
  *  per-view body actions (toggle element membership, layout direction,
@@ -14,7 +15,7 @@ export type ViewSlice = Pick<WorkspaceState,
   | 'addView' | 'deleteView' | 'renameView' | 'duplicateView'
   | 'toggleElementInView' | 'removeElementsFromView' | 'setLayoutDirection' | 'resetAndRelayout'
   | 'updateNodePosition' | 'updateNodePositions' | 'syncAutoLayoutPositions'
-  | 'setElementsLocked' | 'unlockAllInView' | 'setViewLocked'
+  | 'setElementsLocked' | 'unlockAllInView' | 'setViewLocked' | 'setEdgeRoute'
   | 'layoutVersion'
 >
 
@@ -28,6 +29,9 @@ export function clearUnlockedPositions(view: View): void {
     el.y = undefined
     el.pinned = undefined
   }
+  // Hand-adjusted edge routes were shaped around the old layout; a fresh
+  // layout starts from default routes.
+  view.edgeRoutes = undefined
 }
 
 export const createViewSlice: StateCreator<
@@ -298,6 +302,34 @@ export const createViewSlice: StateCreator<
     if ((view.locked ?? false) === locked) return
     pushUndoSnapshot(s)
     view.locked = locked || undefined
+  }),
+
+  setEdgeRoute: (viewKey, edgeId, stepPosition) => set((s) => {
+    if (s.readOnly) return
+    if (!s.workspace) return
+    if (!isSafeRouteKey(edgeId)) return
+    const view = findViewHelper(s.workspace, viewKey)
+    if (!view) return
+    // A locked view's layout is frozen — routes included.
+    if (view.locked) return
+    const next = stepPosition === undefined || !Number.isFinite(stepPosition)
+      ? undefined
+      : clampStepPosition(stepPosition)
+    // The default position is no route at all, so a drag back to the middle
+    // leaves nothing behind in the sidecar.
+    const normalized = next === DEFAULT_STEP_POSITION ? undefined : next
+    const prev = view.edgeRoutes?.[edgeId]?.stepPosition
+    if (prev === normalized) return
+    pushUndoSnapshot(s)
+    if (normalized === undefined) {
+      if (view.edgeRoutes) {
+        delete view.edgeRoutes[edgeId]
+        if (Object.keys(view.edgeRoutes).length === 0) view.edgeRoutes = undefined
+      }
+      return
+    }
+    view.edgeRoutes ??= {}
+    view.edgeRoutes[edgeId] = { stepPosition: normalized }
   }),
 
   unlockAllInView: (viewKey) => set((s) => {
