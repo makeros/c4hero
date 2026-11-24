@@ -1931,8 +1931,22 @@ function rekeyRecord(record, renames, removed) {
 	}
 	return Object.keys(out).length > 0 ? out : void 0;
 }
-/** Move sidecar entries (element/relationship records and per-view node
-*  positions and locks) from old ids to new ids and drop removed ids.
+/** Edge routes are keyed by canvas edge id: a relationship id, or
+*  `relId#stepIndex` for a dynamic-view step. Rekey by the relationship part. */
+function rekeyEdgeRoutes(record, renames, removed) {
+	if (!record) return void 0;
+	const out = {};
+	for (const [key, value] of Object.entries(record)) {
+		const hash = key.lastIndexOf("#");
+		const relId = hash >= 0 ? key.slice(0, hash) : key;
+		const suffix = hash >= 0 ? key.slice(hash) : "";
+		if (removed.has(relId)) continue;
+		out[(renames.get(relId) ?? relId) + suffix] = value;
+	}
+	return Object.keys(out).length > 0 ? out : void 0;
+}
+/** Move sidecar entries (element/relationship records, per-view node
+*  positions and locks, and per-view edge routes) from old ids to new ids and drop removed ids.
 *  View keys are not element ids and are left alone. Pure: returns a new
 *  object. */
 function rekeySidecar(sidecar, renames, removed) {
@@ -1951,7 +1965,9 @@ function rekeySidecar(sidecar, renames, removed) {
 			if (order && order.length > 0) entry.sequenceOrder = order;
 			const viewElements = rekeyRecord(view.elements, renames, removed);
 			if (viewElements) entry.elements = viewElements;
-			if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements) views[key] = entry;
+			const edgeRoutes = rekeyEdgeRoutes(view.edgeRoutes, renames, removed);
+			if (edgeRoutes) entry.edgeRoutes = edgeRoutes;
+			if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements || entry.edgeRoutes) views[key] = entry;
 		}
 		if (Object.keys(views).length > 0) out.views = views;
 	}
@@ -3177,6 +3193,68 @@ var createRelationshipSlice = (set, get) => ({
 	})
 });
 //#endregion
+//#region src/lib/guards.ts
+function isRecord(value) {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function isFiniteNumber(value) {
+	return typeof value === "number" && Number.isFinite(value);
+}
+function isStringArray$1(value) {
+	return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+function isRecordOf(value, guard) {
+	return isRecord(value) && Object.values(value).every(guard);
+}
+/** Edge ids come from sidecar JSON keys. These would reach Object.prototype
+*  machinery when used as plain-object keys, so they are never stored. */
+var UNSAFE_KEYS = /* @__PURE__ */ new Set([
+	"__proto__",
+	"constructor",
+	"prototype"
+]);
+function isSafeRouteKey(key) {
+	return key.length > 0 && !UNSAFE_KEYS.has(key);
+}
+function clampStepPosition(value) {
+	return Math.min(1, Math.max(0, value));
+}
+function isEdgeRoute(value) {
+	return isRecord(value) && isFiniteNumber(value.stepPosition) && value.stepPosition >= 0 && value.stepPosition <= 1;
+}
+/** Copy only well-formed, safely keyed routes into a fresh object. Returns
+*  undefined when nothing survives, so views without routes stay clean. */
+function sanitizeEdgeRoutes(value) {
+	if (!isRecord(value)) return void 0;
+	const out = {};
+	let any = false;
+	for (const [key, route] of Object.entries(value)) {
+		if (!isSafeRouteKey(key) || !isEdgeRoute(route)) continue;
+		out[key] = { stepPosition: route.stepPosition };
+		any = true;
+	}
+	return any ? out : void 0;
+}
+/** Dynamic-view step edges are keyed `relId#index`. When steps move or are
+*  deleted, carry each step's route to its new index (or drop it when
+*  `mapIndex` returns undefined) so routes stay with the step they shaped. */
+function remapStepRoutes(view, mapIndex) {
+	if (!view.edgeRoutes) return;
+	const next = {};
+	for (const [key, route] of Object.entries(view.edgeRoutes)) {
+		const hash = key.lastIndexOf("#");
+		const index = hash >= 0 ? Number(key.slice(hash + 1)) : NaN;
+		if (!Number.isInteger(index)) {
+			next[key] = route;
+			continue;
+		}
+		const mapped = mapIndex(index);
+		if (mapped === void 0) continue;
+		next[`${key.slice(0, hash)}#${mapped}`] = route;
+	}
+	view.edgeRoutes = Object.keys(next).length > 0 ? next : void 0;
+}
+//#endregion
 //#region src/lib/dynamicSteps.ts
 /** Elements a dynamic view's steps may connect, mirroring what the real
 *  Structurizr parser accepts (verified against CLI v2025.11.09):
@@ -3207,6 +3285,7 @@ function clearUnlockedPositions(view) {
 		el.y = void 0;
 		el.pinned = void 0;
 	}
+	view.edgeRoutes = void 0;
 }
 var createViewSlice = (set, get) => ({
 	layoutVersion: 0,
@@ -3435,6 +3514,27 @@ var createViewSlice = (set, get) => ({
 		if ((view.locked ?? false) === locked) return;
 		pushUndoSnapshot(s);
 		view.locked = locked || void 0;
+	}),
+	setEdgeRoute: (viewKey, edgeId, stepPosition) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		if (!isSafeRouteKey(edgeId)) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		if (view.locked) return;
+		const next = stepPosition === void 0 || !Number.isFinite(stepPosition) ? void 0 : clampStepPosition(stepPosition);
+		const normalized = next === .5 ? void 0 : next;
+		if (view.edgeRoutes?.[edgeId]?.stepPosition === normalized) return;
+		pushUndoSnapshot(s);
+		if (normalized === void 0) {
+			if (view.edgeRoutes) {
+				delete view.edgeRoutes[edgeId];
+				if (Object.keys(view.edgeRoutes).length === 0) view.edgeRoutes = void 0;
+			}
+			return;
+		}
+		view.edgeRoutes ??= {};
+		view.edgeRoutes[edgeId] = { stepPosition: normalized };
 	}),
 	setViewRenderAs: (viewKey, renderAs) => set((s) => {
 		if (!s.workspace) return;
@@ -3816,6 +3916,7 @@ var createDynamicStepSlice = (set) => ({
 		pushUndoSnapshot(s);
 		const steps = view.relationships;
 		[steps[stepIndex], steps[target]] = [steps[target], steps[stepIndex]];
+		remapStepRoutes(view, (i) => i === stepIndex ? target : i === target ? stepIndex : i);
 		normalizeDynamicView(s.workspace, view);
 	}),
 	deleteDynamicStep: (viewKey, stepIndex) => set((s) => {
@@ -3826,6 +3927,7 @@ var createDynamicStepSlice = (set) => ({
 		if (stepIndex < 0 || stepIndex >= view.relationships.length) return;
 		pushUndoSnapshot(s);
 		view.relationships.splice(stepIndex, 1);
+		remapStepRoutes(view, (i) => i === stepIndex ? void 0 : i > stepIndex ? i - 1 : i);
 		normalizeDynamicView(s.workspace, view);
 		s.layoutVersion += 1;
 	})
@@ -7656,20 +7758,6 @@ function createLogger(component) {
 	};
 }
 //#endregion
-//#region src/lib/guards.ts
-function isRecord(value) {
-	return !!value && typeof value === "object" && !Array.isArray(value);
-}
-function isFiniteNumber(value) {
-	return typeof value === "number" && Number.isFinite(value);
-}
-function isStringArray$1(value) {
-	return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-function isRecordOf(value, guard) {
-	return isRecord(value) && Object.values(value).every(guard);
-}
-//#endregion
 //#region src/lib/filenames.ts
 /** Sanitize a filename by removing path separators and dangerous characters. */
 function sanitizeFilename(name) {
@@ -7733,6 +7821,7 @@ function isSidecarView(value) {
 	if ("renderAs" in value && value.renderAs !== void 0 && value.renderAs !== "diagram" && value.renderAs !== "sequence") return false;
 	if ("sequenceOrder" in value && value.sequenceOrder !== void 0 && !(Array.isArray(value.sequenceOrder) && value.sequenceOrder.every((id) => typeof id === "string"))) return false;
 	if ("elements" in value && value.elements !== void 0 && !isRecordOf(value.elements, isSidecarViewElement)) return false;
+	if ("edgeRoutes" in value && value.edgeRoutes !== void 0 && !isRecordOf(value.edgeRoutes, isEdgeRoute)) return false;
 	return true;
 }
 function isSidecarData(value) {
@@ -7775,7 +7864,12 @@ function extractSidecar(workspace) {
 			}
 		}
 		if (Object.keys(viewElements).length > 0) entry.elements = viewElements;
-		if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements) views[view.key] = entry;
+		const edgeRoutes = sanitizeEdgeRoutes(view.edgeRoutes);
+		if (edgeRoutes) {
+			entry.edgeRoutes = edgeRoutes;
+			hasData = true;
+		}
+		if (entry.locked || entry.renderAs || entry.sequenceOrder || entry.elements || entry.edgeRoutes) views[view.key] = entry;
 	}
 	if (Object.keys(views).length > 0) sidecar.views = views;
 	return hasData ? sidecar : null;
@@ -7821,6 +7915,8 @@ function applySidecar(workspace, sidecar) {
 		const viewData = sidecar.views[view.key];
 		if (!viewData) continue;
 		if (viewData.locked) view.locked = true;
+		const edgeRoutes = sanitizeEdgeRoutes(viewData.edgeRoutes);
+		if (edgeRoutes) view.edgeRoutes = edgeRoutes;
 		if (view.type === "dynamic") {
 			if (viewData.renderAs === "sequence") view.renderAs = "sequence";
 			if (Array.isArray(viewData.sequenceOrder)) view.sequenceOrder = [...viewData.sequenceOrder];
