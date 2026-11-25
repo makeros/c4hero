@@ -165,6 +165,50 @@ describe('apply', () => {
     expect(readFileSync(file, 'utf8')).toBe(before)
   })
 
+  it('rejects fields an operation does not use instead of dropping them, and says why', async () => {
+    await run('init')
+    const planFile = path.join(dir, 'plan.json')
+    writeFileSync(planFile, JSON.stringify({
+      operations: [
+        { op: 'addSoftwareSystem', ref: 's', name: 'Shop' },
+        { op: 'addContainer', ref: 'db', parent: 's', name: 'Orders Database', tags: ['Database'] },
+        { op: 'addRelationship', source: 's', destination: 's', interactionStyle: 'Asynchronous' },
+        { op: 'addView', viewType: 'dynamic', scope: 's' },
+        { op: 'addContainer', ref: 'api', name: 'API' },
+        { op: 'bogus' },
+      ],
+    }))
+    const res = await run('apply', '--plan', planFile, '--dry-run')
+    const data = res.data as { applied: number; rejected: { index: number; reason: string }[] }
+    expect(data.applied).toBe(1)
+    expect(data.rejected.map((r) => r.index)).toEqual([1, 2, 3, 4, 5])
+    expect(data.rejected[0].reason).toBe(
+      "addContainer does not take 'tags' (it takes ref, parent, name, description, technology). Set them with an updateElement op whose id is this ref.",
+    )
+    expect(data.rejected[1].reason).toMatch(/^addRelationship does not take 'interactionStyle' \(it takes/)
+    expect(data.rejected[1].reason).not.toMatch(/updateElement/)
+    expect(data.rejected[2].reason).toMatch(/^addView needs viewType .*`view add`/)
+    expect(data.rejected[3].reason).toMatch(/^addContainer needs ref, parent and name/)
+    expect(data.rejected[4].reason).toBe("unknown op 'bogus'")
+    expect(res.warnings.join(' ')).toMatch(/index 1: addContainer does not take 'tags'/)
+  })
+
+  it('adds tags through an updateElement op on a ref from the same plan', async () => {
+    await run('init')
+    const planFile = path.join(dir, 'plan.json')
+    writeFileSync(planFile, JSON.stringify({
+      operations: [
+        { op: 'addSoftwareSystem', ref: 's', name: 'Shop' },
+        { op: 'addContainer', ref: 'db', parent: 's', name: 'Orders Database', technology: 'PostgreSQL' },
+        { op: 'updateElement', id: 'db', tags: ['Database'] },
+      ],
+    }))
+    const res = await run('apply', '--plan', planFile)
+    expect((res.data as { rejected: unknown[] }).rejected).toEqual([])
+    const saved = parseDSL(readFileSync(file, 'utf8')).workspace
+    expect(saved.model.softwareSystems[0].containers[0].tags).toContain('Database')
+  })
+
   it('fails on a missing or malformed plan', async () => {
     await run('init')
     await expect(run('apply')).rejects.toMatchObject({ code: 'USAGE' })

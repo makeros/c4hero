@@ -123,6 +123,14 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
         throw new CliFailure('USAGE', `--out '${outFlag ?? out}' must not contain hidden ('.'-prefixed) path segments.`)
       }
 
+      const viewerDir = deps.viewerDir()
+      if (!existsSync(path.join(viewerDir, 'index.html'))) {
+        throw new CliFailure(
+          'EXPORT_ENV',
+          `The export viewer is missing (${viewerDir}). Reinstall the c4hero plugin; in a clone of the c4hero repository, run npm run build:plugin.`,
+        )
+      }
+
       const candidates = deps.candidates()
       if (candidates.length === 0) throw envFailure('No Chromium-based browser was found.')
 
@@ -142,7 +150,7 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
 
       const warnings: string[] = []
       let timer: ReturnType<typeof setTimeout> | undefined
-      const server = await deps.startServer(deps.viewerDir())
+      const server = await deps.startServer(viewerDir)
       try {
         const work = (async () => {
           const failures: string[] = []

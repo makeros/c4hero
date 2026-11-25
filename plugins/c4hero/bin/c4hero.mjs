@@ -8583,7 +8583,7 @@ function currentDocs(target) {
 }
 var docsCommands = [{
 	name: "link-doc",
-	summary: "Link a markdown document to an element or relationship",
+	summary: "Link a markdown or HTML document to an element or relationship",
 	flags: {
 		values: [
 			"path",
@@ -9600,6 +9600,8 @@ function createExportCommand(deps) {
 			if (!isInsideRoot(root, out) || !isInsideRootReal(root, out)) throw new CliFailure("USAGE", `--out '${outFlag ?? out}' resolves outside the project root ${root}.`);
 			if (path.extname(out).toLowerCase() !== `.${format}`) throw new CliFailure("USAGE", `--out '${outFlag ?? out}' must end in .${format} to match --format ${format}.`);
 			if (hasHiddenSegment(path.relative(root, out))) throw new CliFailure("USAGE", `--out '${outFlag ?? out}' must not contain hidden ('.'-prefixed) path segments.`);
+			const viewerDir = deps.viewerDir();
+			if (!existsSync(path.join(viewerDir, "index.html"))) throw new CliFailure("EXPORT_ENV", `The export viewer is missing (${viewerDir}). Reinstall the c4hero plugin; in a clone of the c4hero repository, run npm run build:plugin.`);
 			const candidates = deps.candidates();
 			if (candidates.length === 0) throw envFailure("No Chromium-based browser was found.");
 			const sidecarPath = path.join(path.dirname(session.file), sidecarName(path.basename(session.file)));
@@ -9622,7 +9624,7 @@ function createExportCommand(deps) {
 			};
 			const warnings = [];
 			let timer;
-			const server = await deps.startServer(deps.viewerDir());
+			const server = await deps.startServer(viewerDir);
 			try {
 				const work = (async () => {
 					const failures = [];
@@ -10328,6 +10330,63 @@ var OP_NAMES = /* @__PURE__ */ new Set([
 	"deleteElement",
 	"addView"
 ]);
+/** The fields each operation uses, besides `op`. The applier ignores any other
+*  field, so the CLI rejects an operation that carries one instead of dropping
+*  it silently (a plan file has no structured-output schema to stop it). */
+var EDIT_OP_FIELDS = {
+	addPerson: [
+		"ref",
+		"name",
+		"description"
+	],
+	addSoftwareSystem: [
+		"ref",
+		"name",
+		"description",
+		"external"
+	],
+	addContainer: [
+		"ref",
+		"parent",
+		"name",
+		"description",
+		"technology"
+	],
+	addComponent: [
+		"ref",
+		"parent",
+		"name",
+		"description",
+		"technology"
+	],
+	addRelationship: [
+		"source",
+		"destination",
+		"description",
+		"technology"
+	],
+	updateElement: [
+		"id",
+		"name",
+		"description",
+		"technology",
+		"location",
+		"tags",
+		"status",
+		"owner"
+	],
+	updateRelationship: [
+		"id",
+		"description",
+		"technology"
+	],
+	deleteElement: ["id"],
+	addView: [
+		"viewType",
+		"scope",
+		"title"
+	]
+};
 var OP_STRING_FIELDS = [
 	"ref",
 	"id",
@@ -12732,17 +12791,56 @@ function readPlan(file) {
 			index,
 			reason: `plan exceeds 300 operations`
 		});
-		const clean = isEditOp(candidate) ? sanitizeEditOp(candidate) : null;
+		const problem = planOpProblem(candidate);
+		if (problem) return rejected.push({
+			index,
+			reason: problem
+		});
+		const clean = sanitizeEditOp(candidate);
 		if (clean) operations.push(clean);
 		else rejected.push({
 			index,
-			reason: "invalid operation"
+			reason: "an id, ref, parent, source, destination or scope is too long"
 		});
 	});
 	return {
 		operations,
 		rejected
 	};
+}
+var REQUIRED_OP_FIELDS = {
+	addPerson: "ref and name",
+	addSoftwareSystem: "ref and name",
+	addContainer: "ref, parent and name",
+	addComponent: "ref, parent and name",
+	addRelationship: "source and destination",
+	updateElement: "id",
+	updateRelationship: "id",
+	deleteElement: "id",
+	addView: "viewType (systemLandscape, systemContext, container or component; add dynamic and deployment views with `view add`)"
+};
+var ELEMENT_ONLY_FIELDS = /* @__PURE__ */ new Set([
+	"tags",
+	"status",
+	"owner",
+	"location"
+]);
+/** Why a plan entry cannot be applied as written, or null when it can. A field the
+*  operation does not use is an error: the applier would ignore it, and the
+*  caller would never learn that its tags or styles were lost. */
+function planOpProblem(candidate) {
+	if (!isRecord(candidate) || typeof candidate.op !== "string") return "not an object with an \"op\" field";
+	const op = candidate.op;
+	if (!Object.hasOwn(EDIT_OP_FIELDS, op)) return `unknown op '${op}'`;
+	const allowed = EDIT_OP_FIELDS[op];
+	const extra = Object.keys(candidate).filter((k) => k !== "op" && !allowed.includes(k));
+	if (extra.length > 0) {
+		const list = extra.map((f) => `'${f}'`).join(", ");
+		const hint = op.startsWith("add") && op !== "addRelationship" && op !== "addView" && extra.every((f) => ELEMENT_ONLY_FIELDS.has(f)) ? " Set them with an updateElement op whose id is this ref." : "";
+		return `${op} does not take ${list} (it takes ${allowed.join(", ")}).${hint}`;
+	}
+	if (!isEditOp(candidate)) return `${op} needs ${REQUIRED_OP_FIELDS[op]}, with each field of the right type`;
+	return null;
 }
 //#endregion
 //#region src/cli/commands/index.ts
@@ -12808,7 +12906,7 @@ var COMMANDS = [
 					...a.reason ? { reason: a.reason } : {}
 				});
 				const skipSummary = summarizeSkips(result);
-				const warnings = [...skipSummary ? [skipSummary] : [], ...rejected.length > 0 ? [`Rejected ${rejected.length} invalid operation(s): index ${rejected.map((r) => r.index).join(", ")}`] : []];
+				const warnings = [...skipSummary ? [skipSummary] : [], ...rejected.length > 0 ? [`Rejected ${rejected.length} invalid operation(s): ${rejected.map((r) => `index ${r.index}: ${r.reason}`).join("; ")}`] : []];
 				return {
 					ok: true,
 					command: "apply",

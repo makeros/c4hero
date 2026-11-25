@@ -5,7 +5,8 @@ import type { DocLink, Workspace } from '@/types/model'
 import { walkDeploymentNodes } from '@/lib/deployment'
 import { serializeDSL } from '@/lib/dsl'
 import { applyEditPlan, summarizeSkips, type AppliedOp, type EditActions } from '@/lib/ai/operations'
-import { MAX_PLAN_OPS, isEditOp, sanitizeEditOp } from '@/lib/ai/schema'
+import { EDIT_OP_FIELDS, MAX_PLAN_OPS, isEditOp, sanitizeEditOp } from '@/lib/ai/schema'
+import { isRecord } from '@/lib/guards'
 import { healthFieldCounts, missingInfoGaps } from '@/lib/ai/sweep'
 import { flattenElements } from '@/lib/ai/context'
 import type { EditOp } from '@/lib/ai/types'
@@ -255,11 +256,47 @@ function readPlan(file: string): { operations: EditOp[]; rejected: { index: numb
   const rejected: { index: number; reason: string }[] = []
   ops.forEach((candidate, index) => {
     if (operations.length >= MAX_PLAN_OPS) return rejected.push({ index, reason: `plan exceeds ${MAX_PLAN_OPS} operations` })
-    const clean = isEditOp(candidate) ? sanitizeEditOp(candidate) : null
+    const problem = planOpProblem(candidate)
+    if (problem) return rejected.push({ index, reason: problem })
+    const clean = sanitizeEditOp(candidate as EditOp)
     if (clean) operations.push(clean)
-    else rejected.push({ index, reason: 'invalid operation' })
+    else rejected.push({ index, reason: 'an id, ref, parent, source, destination or scope is too long' })
   })
   return { operations, rejected }
+}
+
+const REQUIRED_OP_FIELDS: Record<EditOp['op'], string> = {
+  addPerson: 'ref and name',
+  addSoftwareSystem: 'ref and name',
+  addContainer: 'ref, parent and name',
+  addComponent: 'ref, parent and name',
+  addRelationship: 'source and destination',
+  updateElement: 'id',
+  updateRelationship: 'id',
+  deleteElement: 'id',
+  addView: 'viewType (systemLandscape, systemContext, container or component; add dynamic and deployment views with `view add`)',
+}
+
+const ELEMENT_ONLY_FIELDS = new Set(['tags', 'status', 'owner', 'location'])
+
+/** Why a plan entry cannot be applied as written, or null when it can. A field the
+ *  operation does not use is an error: the applier would ignore it, and the
+ *  caller would never learn that its tags or styles were lost. */
+function planOpProblem(candidate: unknown): string | null {
+  if (!isRecord(candidate) || typeof candidate.op !== 'string') return 'not an object with an "op" field'
+  const op = candidate.op
+  if (!Object.hasOwn(EDIT_OP_FIELDS, op)) return `unknown op '${op}'`
+  const allowed: readonly string[] = EDIT_OP_FIELDS[op as EditOp['op']]
+  const extra = Object.keys(candidate).filter((k) => k !== 'op' && !allowed.includes(k))
+  if (extra.length > 0) {
+    const list = extra.map((f) => `'${f}'`).join(', ')
+    const hint = op.startsWith('add') && op !== 'addRelationship' && op !== 'addView' && extra.every((f) => ELEMENT_ONLY_FIELDS.has(f))
+      ? ' Set them with an updateElement op whose id is this ref.'
+      : ''
+    return `${op} does not take ${list} (it takes ${allowed.join(', ')}).${hint}`
+  }
+  if (!isEditOp(candidate)) return `${op} needs ${REQUIRED_OP_FIELDS[op as EditOp['op']]}, with each field of the right type`
+  return null
 }
 
 const apply: CommandModule = {
@@ -326,7 +363,9 @@ const apply: CommandModule = {
     const skipSummary = summarizeSkips(result)
     const warnings = [
       ...(skipSummary ? [skipSummary] : []),
-      ...(rejected.length > 0 ? [`Rejected ${rejected.length} invalid operation(s): index ${rejected.map((r) => r.index).join(', ')}`] : []),
+      ...(rejected.length > 0
+        ? [`Rejected ${rejected.length} invalid operation(s): ${rejected.map((r) => `index ${r.index}: ${r.reason}`).join('; ')}`]
+        : []),
     ]
     return {
       ok: true,

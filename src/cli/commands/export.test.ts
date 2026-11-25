@@ -13,6 +13,7 @@ import { createExportCommand, type ExportDeps } from './export'
 
 let dir: string
 let file: string
+let viewer: string
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
 const cand = (name: string, warning?: string): BrowserCandidate => ({ name, path: `/bin/${name}`, source: 'default', ...(warning ? { warning } : {}) })
 
@@ -21,6 +22,9 @@ beforeEach(() => {
   mkdirSync(path.join(dir, '.git'))
   file = path.join(dir, 'bank.dsl')
   writeFileSync(file, serializeDSL(createBigBankSample()))
+  viewer = path.join(dir, 'viewer')
+  mkdirSync(viewer)
+  writeFileSync(path.join(viewer, 'index.html'), '<!doctype html>')
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -55,7 +59,7 @@ function fakes(candidates: BrowserCandidate[], behaviour: Record<string, 'ok' | 
       }
     }),
     startServer: vi.fn(async () => ({ url: 'http://127.0.0.1:1/', close: async () => void (serverClosed = true) })),
-    viewerDir: () => dir,
+    viewerDir: () => viewer,
     timeoutMs: 5000,
   }
   // page-fails: wrap launch so the matching candidate's page fails to open
@@ -99,6 +103,17 @@ describe('export command', () => {
     expect(existsSync(path.join(dir, 'sub', 'x.svg'))).toBe(true)
     expect(f.closed).toEqual(['Chrome'])
     expect(f.serverClosed()).toBe(true)
+  })
+
+  it('fails with EXPORT_ENV, not INTERNAL, when the export viewer is missing', async () => {
+    const f = fakes([cand('Chrome')])
+    rmSync(viewer, { recursive: true })
+    const err = await run(f.deps, '--view', viewKey, '--format', 'png').catch((e) => e)
+    expect(err).toBeInstanceOf(CliFailure)
+    expect(err.code).toBe('EXPORT_ENV')
+    expect(err.message).toMatch(/export viewer is missing.*npm run build:plugin/)
+    expect(f.launches).toEqual([])
+    expect(f.deps.startServer).not.toHaveBeenCalled()
   })
 
   it('rejects an unknown view with candidates before launching anything', async () => {

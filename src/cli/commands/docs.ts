@@ -115,7 +115,7 @@ function currentDocs(target: Target): DocLink[] {
 
 const linkDoc: CommandModule = {
   name: 'link-doc',
-  summary: 'Link a markdown document to an element or relationship',
+  summary: 'Link a markdown or HTML document to an element or relationship',
   flags: { values: ['path', 'title', 'match'], booleans: ['create', ...MUTATING_BOOLEANS] },
   usage: 'link-doc <ref|relRef> --path <repo-relative.md|.html> [--title <text>] [--create] [--match <description>] [--file <dsl>] [--dry-run] [--force]',
   run(args, ctx) {
