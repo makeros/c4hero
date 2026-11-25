@@ -85,7 +85,8 @@ Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are l
     { "op": "addSoftwareSystem", "ref": "stripe", "name": "Stripe", "description": "Card payments", "external": true },
     { "op": "addContainer", "ref": "web", "parent": "shop", "name": "Web App", "description": "Storefront SPA", "technology": "React" },
     { "op": "addContainer", "ref": "api", "parent": "shop", "name": "Orders API", "description": "Checkout logic", "technology": "Node.js, Express" },
-    { "op": "addContainer", "ref": "db", "parent": "shop", "name": "Orders Database", "description": "Stores orders", "technology": "PostgreSQL", "tags": ["Database"] },
+    { "op": "addContainer", "ref": "db", "parent": "shop", "name": "Orders Database", "description": "Stores orders", "technology": "PostgreSQL" },
+    { "op": "updateElement", "id": "db", "tags": ["Database"] },
     { "op": "addRelationship", "source": "customer", "destination": "web", "description": "Browses and orders", "technology": "HTTPS" },
     { "op": "addRelationship", "source": "web", "destination": "api", "description": "Calls", "technology": "JSON/HTTPS" },
     { "op": "addRelationship", "source": "api", "destination": "db", "description": "Reads and writes orders", "technology": "SQL" },
@@ -100,6 +101,8 @@ Ops: `addPerson`, `addSoftwareSystem` (`external`), `addContainer`/`addComponent
 `description`, `technology`, `location`, `tags` (added), `status`, `owner`), `updateRelationship`,
 `deleteElement`, `addView` (`viewType`, `scope`, `title`). Order is free within dependencies: a `ref`
 may be used by operations that follow its definition. Existing elements are addressed by real id.
+An op with a field it does not take (for example `tags` on `addContainer`) is rejected with the
+reason in `data.rejected`; tag, status and owner go in an `updateElement` op on the new `ref`.
 
 ## Step 5: Update mode
 

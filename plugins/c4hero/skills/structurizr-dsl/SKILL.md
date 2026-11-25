@@ -24,8 +24,9 @@ Otherwise use the CLI: it keeps ids, layout sidecar and document links consisten
 2. Edit with the Edit tool, one small change at a time. Preserve comments and directives you
    were not asked to touch.
 3. Validate: `check --file <path>` through the c4hero CLI as described in the
-   `c4hero-modeling` skill. A plugin hook also runs `check --fast` after every `.dsl` edit
-   and reports errors. Fix every error before finishing.
+   `c4hero-modeling` skill. A plugin hook also runs `check` after every Edit or Write of a
+   `.dsl` file and reports errors (it skips workspaces that use `!include`). Fix every error
+   before finishing.
 4. Report info findings (`lossy-*`) to the user as expected, not as failures.
 
 ## Rules that cause most errors

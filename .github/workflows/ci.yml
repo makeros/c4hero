@@ -158,6 +158,8 @@ jobs:
           fi
       - name: Validate DSL examples in the plugin skills
         run: node scripts/check-skill-dsl-examples.mjs
+      - name: Fail if the plugin and marketplace versions differ
+        run: node scripts/check-plugin-version.mjs
 
   security:
     runs-on: ubuntu-latest

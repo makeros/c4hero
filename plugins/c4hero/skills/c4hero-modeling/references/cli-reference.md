@@ -31,7 +31,7 @@ One JSON object on stdout: `{ ok, command, file?, changed?, data?, warnings[], e
 | 1 | `USAGE`, `UNKNOWN_COMMAND`, `NOT_FOUND`, `AMBIGUOUS`, `MULTIPLE_WORKSPACES` | bad arguments or lookup; `candidates` lists alternatives (closest matches, ambiguous matches or the `.dsl` files found) |
 | 2 | `PARSE_FAILED`, `VALIDATION` | DSL has parse errors (`candidates` = `line N: ...`), or the operation is invalid (e.g. moving a container into a container, an invalid or already used `--id`) |
 | 3 | `LOSSY_FILE` | rewrite would drop comments, `!include`, `!const`/`!var`, `branding`, `terminology` and similar; `candidates` = findings with lines. `--force` overrides |
-| 4 | `EXPORT_ENV` | no usable Chromium-based browser |
+| 4 | `EXPORT_ENV` | no usable Chromium-based browser, or the plugin's export viewer is missing (reinstall the plugin) |
 | 5 | `INTERNAL` | unexpected failure (a bug or an unhandled filesystem error); still one JSON object, never a stack trace. `C4HERO_DEBUG=1` prints the stack to stderr |
 
 ## Global behaviour
@@ -53,11 +53,11 @@ Creates a workspace from a template. Data: `{ template, name, sidecar }`. Refuse
 
 ### check
 `c4hero check [--fast] [--file <dsl>]`
-Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`. Kinds seen: `parse`, `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only (what the post-edit hook runs).
+Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`. Kinds seen: `parse`, `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only. The post-edit hook runs the full check, blocks only on `errors` and notes `lossy-*` info without blocking.
 
 ### apply
 `c4hero apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]`
-Applies an EditPlan `{ "operations": [...] }` atomically. Data: `{ applied, skipped, ops[], rejected[{index,reason}], refs{}, saved, renamedViews?, diff? }`. `saved` is `false` on `--dry-run`. Invalid operations are skipped with a warning and exit 0. Operations (new elements use a temporary `ref`; later ops refer to it):
+Applies an EditPlan `{ "operations": [...] }` atomically. Data: `{ applied, skipped, ops[], rejected[{index,reason}], refs{}, saved, renamedViews?, diff? }`. `saved` is `false` on `--dry-run`. Invalid operations are skipped with a warning and exit 0; each `rejected` entry says why. An operation that carries a field it does not take (below) is rejected, not applied without that field. To tag or set status or owner on a new element, add an `updateElement` op whose `id` is the new element's `ref`. Operations (new elements use a temporary `ref`; later ops refer to it):
 
 | op | fields |
 | --- | --- |
@@ -66,10 +66,10 @@ Applies an EditPlan `{ "operations": [...] }` atomically. Data: `{ applied, skip
 | `addContainer` | `ref`, `parent`, `name`, `description?`, `technology?` |
 | `addComponent` | `ref`, `parent`, `name`, `description?`, `technology?` |
 | `addRelationship` | `source`, `destination`, `description?`, `technology?` |
-| `updateElement` | `id`, `name?`, `description?`, `technology?`, `location?` (`Internal`\|`External`, person/system only), `tags?` (added, never replaced), `status?`, `owner?` |
+| `updateElement` | `id` (a real id or an earlier `ref`), `name?`, `description?`, `technology?`, `location?` (`Internal`\|`External`, person/system only), `tags?` (added, never replaced), `status?`, `owner?` |
 | `updateRelationship` | `id` (a `rel-N` id valid for this run), `description?`, `technology?` |
 | `deleteElement` | `id` |
-| `addView` | `viewType` (`systemLandscape`\|`systemContext`\|`container`\|`component`\|`dynamic`\|`deployment`), `scope?`, `title?` |
+| `addView` | `viewType` (`systemLandscape`\|`systemContext`\|`container`\|`component`), `scope?`, `title?`. Create dynamic and deployment views with `view add` |
 
 `parent`, `source`, `destination`, `scope` take a real id or an earlier `ref`.
 
@@ -115,11 +115,11 @@ Parallel relationships between the same pair are allowed.
 ## Documents
 
 ### link-doc
-`c4hero link-doc <ref|relRef> --path <repo-relative.md> [--title <text>] [--create] [--match <description>]`
-Path rules: relative to the project root, `.md` or `.markdown`, no `..`, absolute or hidden segments (`USAGE` otherwise). Relinking the same path updates the entry (`data.updatedExisting`) and keeps its title unless `--title` is given. A missing file warns. `--create` writes a stub (H1 name, description, technology, relationships list) and never overwrites; `data.created` tells if it did. Result `data`: `{ target, documents[], updatedExisting, created }`.
+`c4hero link-doc <ref|relRef> --path <repo-relative.md|.html> [--title <text>] [--create] [--match <description>]`
+Path rules: relative to the project root, ending in `.md`, `.markdown`, `.html` or `.htm`, no `..`, absolute or hidden segments (`USAGE` otherwise). Relinking the same path updates the entry (`data.updatedExisting`) and keeps its title unless `--title` is given. A missing file warns. `--create` writes a markdown stub (H1 name, description, technology, relationships list), never overwrites, and is `USAGE` for an HTML path; `data.created` tells if it did. Result `data`: `{ target, documents[], updatedExisting, created }`.
 
 ### unlink-doc
-`c4hero unlink-doc <ref|relRef> --path <repo-relative.md> [--match <description>]`
+`c4hero unlink-doc <ref|relRef> --path <repo-relative.md|.html> [--match <description>]`
 
 ## Views and styles
 

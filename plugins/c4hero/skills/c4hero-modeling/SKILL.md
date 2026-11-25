@@ -102,7 +102,9 @@ Write a plan file and apply it in one atomic save. New elements get a temporary
 Ops: `addPerson`, `addSoftwareSystem`, `addContainer`, `addComponent`,
 `addRelationship`, `updateElement`, `updateRelationship` (by id), `deleteElement`,
 `addView`. Fields per op are in the reference. Invalid operations are skipped
-with a warning and exit 0, so read `data.rejected` and `data.skipped`.
+with a warning and exit 0, so read `data.rejected` and `data.skipped`. An op
+with a field it does not take (`tags` on `addContainer`) is rejected, not applied
+without it: tag a new element with an `updateElement` op whose `id` is its `ref`.
 `data.refs` maps each temporary ref to the real id. Use `--dry-run` first.
 
 ## When the CLI refuses: `LOSSY_FILE` (exit 3)
@@ -118,8 +120,10 @@ never refuse (findings appear as `info`).
 3. If they accept the loss, re-run with `--force` (use `--dry-run --force`
    first to show the diff).
 4. Otherwise hand-edit the `.dsl` with Edit, following the `structurizr-dsl`
-   skill. A hook runs `check --fast` after every `.dsl` edit and reports errors
-   back; after a hand edit still run a full `c4hero check`.
+   skill. A hook runs `c4hero check` after every Edit or Write of a `.dsl` file
+   and reports errors back. It skips workspaces that use `!include` and never
+   sees changes made through Bash, so after a Bash edit run `c4hero check`
+   yourself.
 
 ## Docs, properties, sidecar
 

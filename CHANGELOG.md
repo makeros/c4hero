@@ -56,6 +56,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relationships copy `'src->dst' --match "<description>"`. The plugin's
   modeling skill tells agents to use pasted references as-is.
 
+### Fixed
+
+- **Claude Code plugin 0.2.0.** The version is bumped so installed copies pick
+  up the plugin changes made since 0.1.0. `c4hero apply --plan` now rejects an
+  operation that carries a field it does not take, such as `tags` on
+  `addContainer`, and says which field and what to use instead. Before, the
+  field was dropped without a warning. Every rejected operation now gives its
+  reason in place of "invalid operation". `c4hero export` with a missing export
+  viewer now fails with `EXPORT_ENV` and says how to fix it, in place of an
+  `INTERNAL` error. The `architecture-modeler` agent now preloads the
+  `model-from-codebase` and `structurizr-dsl` skills it is told to use. The
+  skill references now describe the post-edit hook, HTML document links and
+  the view types `apply` accepts correctly.
+
 ## [0.4.0] - 2026-08-30
 
 ### Added
