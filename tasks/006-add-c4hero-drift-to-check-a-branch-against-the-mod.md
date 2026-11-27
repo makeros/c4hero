@@ -1,7 +1,7 @@
 ---
 title: "Add /c4hero:drift to check a branch against the model"
 id: "006"
-status: in-progress
+status: completed
 priority: medium
 type: feature
 tags: ["plugin", "command"]
@@ -20,6 +20,7 @@ verify:
   - type: assert
     check: "The proposed plan passes `c4hero apply --dry-run` with no rejected or skipped operations"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Add /c4hero:drift to check a branch against the model
