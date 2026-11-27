@@ -40,9 +40,9 @@ Out of scope: blocking writes made through Bash.
 
 ## Tasks
 
-- [ ] Add a PreToolUse hook script and register it in `hooks.json`
-- [ ] Return a deny decision with guidance
-- [ ] Test it with sample payloads
+- [x] Add a PreToolUse hook script and register it in `hooks.json`
+- [x] Return a deny decision with guidance
+- [x] Test it with sample payloads
 - [ ] Document it in the plugin README
 
 ## Notes
