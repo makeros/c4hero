@@ -1,7 +1,7 @@
 ---
 title: "Add groups to the CLI and apply plans"
 id: "001"
-status: in-progress
+status: completed
 priority: medium
 type: feature
 tags: ["plugin", "cli"]
@@ -23,6 +23,7 @@ verify:
   - type: assert
     check: "`c4hero show <ref>` lists the group the element belongs to"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Add groups to the CLI and apply plans
