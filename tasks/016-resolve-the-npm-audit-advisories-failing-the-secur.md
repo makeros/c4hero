@@ -40,10 +40,10 @@ Out of scope: major framework upgrades beyond what the fixes need (separate task
 
 ## Tasks
 
-- [ ] Run `npm audit` and group advisories by package
-- [ ] Upgrade packages with fixes and re-run the test suites
-- [ ] Allowlist the rest with reasons and review dates
-- [ ] Confirm the security job in CI
+- [x] Run `npm audit` and group advisories by package
+- [x] Upgrade packages with fixes and re-run the test suites
+- [x] Allowlist the rest with reasons and review dates (none left: every advisory had a fix; the stale brace-expansion entry was removed)
+- [x] Confirm the security job in CI (its commands, `npm ci && npm run audit`, pass locally; the job itself runs once main is pushed)
 
 ## Notes
 

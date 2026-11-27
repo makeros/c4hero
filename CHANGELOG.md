@@ -108,9 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`npm audit` reports no advisories.** DOMPurify, which sanitises rendered
   markdown documents in the app and the plugin's export viewer, moves to
-  3.5.0.
-  The development and build toolchain moves to vite 8.4, vitest 4.1.12 and
-  typescript-eslint 8.74, and undici, zod, fast-uri, glob and
+  3.5.0. The development and build toolchain moves to vite 8.4, vitest
+  4.1.12 and typescript-eslint 8.74, and undici, zod, fast-uri, glob and
   serialize-javascript move to their patched releases. The expired
   brace-expansion exception is removed from the audit allowlist.
 
