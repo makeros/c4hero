@@ -1,7 +1,7 @@
 ---
 title: "Block hand edits to .c4hero.json with a PreToolUse hook"
 id: "012"
-status: in-progress
+status: completed
 priority: high
 type: improvement
 tags: ["plugin", "hook"]
@@ -19,6 +19,7 @@ verify:
     check: "Edits to .dsl and other files are not affected"
   - type: assert
     check: "plugins/c4hero/README.md describes the hook"
+completed_at: 2026-11-27
 ---
 
 # Block hand edits to .c4hero.json with a PreToolUse hook
