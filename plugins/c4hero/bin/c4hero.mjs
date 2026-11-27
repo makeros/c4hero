@@ -7,21 +7,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-//#region \0rolldown/runtime.js
+// \0rolldown/runtime.js
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod), cb = null), mod.exports);
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -29,8 +31,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 	value: mod,
 	enumerable: true
 }) : target, mod));
-//#endregion
-//#region src/cli/args.ts
+// src/cli/args.ts
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
 	"pretty",
 	"dry-run",
@@ -99,8 +100,7 @@ function boolFlag(args, name) {
 	const value = flag(args, name);
 	return value !== void 0 && value !== "false";
 }
-//#endregion
-//#region src/lib/ai/context.ts
+// src/lib/ai/context.ts
 /** Walk people + systems + containers + components into a flat, ordered list. */
 function flattenElements(ws) {
 	const out = [];
@@ -148,8 +148,7 @@ function isBlank(value) {
 function relationshipsMissingDescription(ws) {
 	return ws.model.relationships.filter((r) => isBlank(r.description));
 }
-//#endregion
-//#region src/lib/guards.ts
+// src/lib/guards.ts
 function isRecord(value) {
 	return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -162,8 +161,7 @@ function isStringArray$1(value) {
 function isRecordOf(value, guard) {
 	return isRecord(value) && Object.values(value).every(guard);
 }
-//#endregion
-//#region src/lib/logger.ts
+// src/lib/logger.ts
 var LEVEL_PRIORITY = {
 	debug: 0,
 	info: 1,
@@ -218,8 +216,7 @@ function createLogger(component) {
 		error: (message, data) => log("error", message, data)
 	};
 }
-//#endregion
-//#region src/lib/ai/schema.ts
+// src/lib/ai/schema.ts
 /** Valid lifecycle status values (mirrors ElementStatus). */
 var ELEMENT_STATUS_VALUES = /* @__PURE__ */ new Set([
 	"Live",
@@ -326,8 +323,7 @@ function sanitizeEditOp(op) {
 	}
 	return result;
 }
-//#endregion
-//#region src/lib/ai/operations.ts
+// src/lib/ai/operations.ts
 function editOpRank(op) {
 	switch (op.op) {
 		case "addPerson":
@@ -615,8 +611,7 @@ function applyEditPlan(plan, actions, ws) {
 		skippedCount: applied.length - appliedCount
 	};
 }
-//#endregion
-//#region src/lib/dsl/lexer.ts
+// src/lib/dsl/lexer.ts
 var KEYWORDS = /* @__PURE__ */ new Set([
 	"workspace",
 	"model",
@@ -962,8 +957,7 @@ function lex(input) {
 		errors
 	};
 }
-//#endregion
-//#region node_modules/immer/dist/immer.mjs
+// node_modules/immer/dist/immer.mjs
 var NOTHING = Symbol.for("immer-nothing");
 var DRAFTABLE = Symbol.for("immer-draftable");
 var DRAFT_STATE = Symbol.for("immer-state");
@@ -1580,8 +1574,7 @@ function currentImpl(value) {
 }
 globalThis.Iterator?.from;
 var produce = new Immer2().produce;
-//#endregion
-//#region src/lib/deployment.ts
+// src/lib/deployment.ts
 /** Depth-first walk over an environment's deployment node tree. */
 function walkDeploymentNodes(env, visit) {
 	const stack = [...env.deploymentNodes];
@@ -1634,8 +1627,7 @@ function expandDeploymentElements(model, environmentName, scopeSystemId) {
 	const seen = /* @__PURE__ */ new Set();
 	return ids.filter((id) => seen.has(id) ? false : (seen.add(id), true)).map((id) => ({ id }));
 }
-//#endregion
-//#region src/store/workspace-helpers.ts
+// src/store/workspace-helpers.ts
 /** Deep-clone an object that may be an Immer draft. structuredClone'ing a
 *  draft proxy throws DataCloneError; current() unwraps the draft to a plain
 *  snapshot first, then structuredClone produces a writable detached copy.
@@ -2258,8 +2250,7 @@ function cascadeDeleteElements(ws, ids) {
 		deletedContainerIds
 	};
 }
-//#endregion
-//#region src/lib/renameIdentifier.ts
+// src/lib/renameIdentifier.ts
 /** The identifier shape the DSL serializer emits unchanged (see
 *  `SerializerContext.registerElement`): no sanitizing, no `e` prefix. */
 var IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -2387,8 +2378,7 @@ function deriveIdentifier(name, taken) {
 function isReservedWord(word) {
 	return word === "this" || lex(word).tokens.some((t) => t.type === "KEYWORD");
 }
-//#endregion
-//#region src/cli/errors.ts
+// src/cli/errors.ts
 /** A failure a command reports as `error` in its CliResult. `code` must be one
 *  of the strings in output.ts's exit-code map. */
 var CliFailure = class extends Error {
@@ -2418,8 +2408,7 @@ var ParseFailedError = class extends CliFailure {
 		super("PARSE_FAILED", message, errors);
 	}
 };
-//#endregion
-//#region src/lib/docPath.ts
+// src/lib/docPath.ts
 var MARKDOWN_EXTENSIONS = [".md", ".markdown"];
 var HTML_EXTENSIONS = [".html", ".htm"];
 var DOCUMENT_EXTENSIONS = [...MARKDOWN_EXTENSIONS, ...HTML_EXTENSIONS];
@@ -2485,8 +2474,7 @@ function docsRootFor(workspacePath) {
 		if (dirname(dir) === dir) return start;
 	}
 }
-//#endregion
-//#region src/cli/discover.ts
+// src/cli/discover.ts
 var SKIPPED_DIRS = (name) => name === "node_modules" || name.startsWith("dist") || name.startsWith(".");
 /** Git root above `cwd` (a `.git` directory or worktree file), else `cwd` itself. */
 function findRoot(cwd) {
@@ -2536,8 +2524,7 @@ function discoverWorkspace(opts) {
 	if (matches.length > 1) throw new CliFailure("MULTIPLE_WORKSPACES", "Several .dsl files found. Pass --file <path> or pin one in .c4hero/config.json.", matches.map((m) => path.relative(root, m)));
 	return matches[0];
 }
-//#endregion
-//#region src/cli/resolve.ts
+// src/cli/resolve.ts
 var MAX_SUGGESTIONS = 5;
 /** Every model element mapped to its parent (undefined for top level). */
 function parentMap(ws) {
@@ -2627,8 +2614,7 @@ function resolveRelationship(ws, ref, match) {
 	if (matches.length > 1) throw new CliFailure("AMBIGUOUS", `${matches.length} relationships from '${src.id}' to '${dst.id}'. Give the current description (--match, or match in a plan) or a relationship id.`, matches.map(describeRel));
 	return matches[0];
 }
-//#endregion
-//#region src/lib/dsl/parser-styles.ts
+// src/lib/dsl/parser-styles.ts
 function parseStylesBody(p, config) {
 	while (!p.check("RBRACE") && p.peekType() !== "EOF") {
 		p.skipNewlines();
@@ -2776,8 +2762,7 @@ function applyRelStyleProperty(p, style, prop) {
 		default: p.noteSkipped(p.pos - 1);
 	}
 }
-//#endregion
-//#region src/lib/dsl/parser-views.ts
+// src/lib/dsl/parser-views.ts
 /** Generate a stable, unique view key when the DSL doesn't provide one.
 *  Mirrors the Structurizr default-key convention (Type-ScopeRef) and falls
 *  back to a numeric suffix on collision. Empty/missing keys break navigation
@@ -3315,8 +3300,7 @@ function resolveParentExpression(parentRef, model, p) {
 	}
 	return out;
 }
-//#endregion
-//#region src/types/model.ts
+// src/types/model.ts
 function isElementStatus(v) {
 	return v === "Live" || v === "Planned" || v === "Deprecated" || v === "Removed";
 }
@@ -3326,8 +3310,7 @@ function isInteractionStyle(v) {
 function isLineStyle(v) {
 	return v === "Curved" || v === "Straight" || v === "Orthogonal";
 }
-//#endregion
-//#region src/lib/dsl/documentLinks.ts
+// src/lib/dsl/documentLinks.ts
 var KEY_PREFIX = "c4hero.documents.";
 function pathKey(index) {
 	return `${KEY_PREFIX}${index}.path`;
@@ -3397,8 +3380,7 @@ function withoutDocumentProperties(properties) {
 	for (const [key, val] of Object.entries(properties)) if (!key.startsWith(KEY_PREFIX)) setUserProperty(result, key, val);
 	return result;
 }
-//#endregion
-//#region src/lib/dsl/parser-relationship.ts
+// src/lib/dsl/parser-relationship.ts
 function parseRelationship(p) {
 	const source = p.readQualifiedRef();
 	if (!source) {
@@ -3556,8 +3538,7 @@ function applyRelationshipConventions(rel) {
 	if (documents !== void 0) rel.documents = documents;
 	rel.properties = rest;
 }
-//#endregion
-//#region src/lib/dsl/parser-deployment.ts
+// src/lib/dsl/parser-deployment.ts
 function parseDeploymentEnvironment(p, model, varName) {
 	p.advance();
 	const name = p.readString();
@@ -3972,8 +3953,7 @@ function parseDeploymentElementProperty(p, element, keyword) {
 		}
 	}
 }
-//#endregion
-//#region src/lib/dsl/parser-model.ts
+// src/lib/dsl/parser-model.ts
 /**
 * Map Structurizr-native encodings back onto c4hero's model fields.
 *
@@ -4524,8 +4504,7 @@ function parsePropertiesBlock(p, element) {
 		else setUserProperty(element.properties, key, val);
 	}
 }
-//#endregion
-//#region src/lib/dsl/parser.ts
+// src/lib/dsl/parser.ts
 /**
 * Expand an `include *` wildcard into the actual elements appropriate for the view type.
 * Structurizr semantics: landscape/context = people + systems; container = people + systems + containers
@@ -5049,8 +5028,7 @@ function parse(input) {
 		skipped: parser.skipped
 	};
 }
-//#endregion
-//#region src/lib/dsl/serializer.ts
+// src/lib/dsl/serializer.ts
 var INDENT = "    ";
 var GROUP_SEPARATOR = "/";
 /** Raised when c4hero's richer boundary model cannot be represented by
@@ -5925,8 +5903,7 @@ var SerializerContext = class {
 		return extra.join(",");
 	}
 };
-//#endregion
-//#region src/lib/dsl/auto-views.ts
+// src/lib/dsl/auto-views.ts
 /** Generate sensible default views for a workspace that has none.
 *
 *  Mirrors the convention Structurizr CLI uses when --views isn't specified:
@@ -6043,8 +6020,7 @@ function relationshipsBetween(ws, elements) {
 	const idSet = new Set(elements.map((e) => e.id));
 	return ws.model.relationships.filter((r) => idSet.has(r.sourceId) && idSet.has(r.destinationId)).map((r) => ({ id: r.id }));
 }
-//#endregion
-//#region src/lib/dsl/index.ts
+// src/lib/dsl/index.ts
 /**
 * Parse a Structurizr DSL string into a Workspace model.
 *
@@ -6114,8 +6090,7 @@ function remapStepRoutes(view, mapIndex) {
 	}
 	view.edgeRoutes = Object.keys(next).length > 0 ? next : void 0;
 }
-//#endregion
-//#region src/lib/filenames.ts
+// src/lib/filenames.ts
 /** Sanitize a filename by removing path separators and dangerous characters. */
 function sanitizeFilename(name) {
 	const illegalChars = /* @__PURE__ */ new Set("/\\:*?\"<>|");
@@ -6127,14 +6102,12 @@ function sanitizeFilename(name) {
 	if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned)) return `_${cleaned}`;
 	return cleaned;
 }
-//#endregion
-//#region src/lib/sidecarName.ts
+// src/lib/sidecarName.ts
 function sidecarName(dslName) {
 	const safeBaseName = sanitizeFilename(dslName.replace(/\.dsl$/i, ""));
 	return `${safeBaseName === "download" ? "workspace" : safeBaseName}.c4hero.json`;
 }
-//#endregion
-//#region src/lib/sidecar.ts
+// src/lib/sidecar.ts
 var VALID_STATUSES = /* @__PURE__ */ new Set([
 	"Live",
 	"Planned",
@@ -6301,8 +6274,7 @@ function parseSidecar(json) {
 		return null;
 	}
 }
-//#endregion
-//#region src/lib/workspaceDocument.ts
+// src/lib/workspaceDocument.ts
 function parseWorkspaceDocument({ content, fallbackName, sidecarJson }) {
 	const { workspace, errors } = parseDSL(content);
 	if (!workspace.name && fallbackName) workspace.name = fallbackName;
@@ -6313,8 +6285,7 @@ function parseWorkspaceDocument({ content, fallbackName, sidecarJson }) {
 		errors
 	};
 }
-//#endregion
-//#region node_modules/zustand/esm/vanilla.mjs
+// node_modules/zustand/esm/vanilla.mjs
 var createStoreImpl = (createState) => {
 	let state;
 	const listeners = /* @__PURE__ */ new Set();
@@ -6342,8 +6313,7 @@ var createStoreImpl = (createState) => {
 	return api;
 };
 var createStore = ((createState) => createState ? createStoreImpl(createState) : createStoreImpl);
-//#endregion
-//#region node_modules/react/cjs/react.production.js
+// node_modules/react/cjs/react.production.js
 /**
 * @license React
 * react.production.js
@@ -6405,8 +6375,7 @@ var require_react_production = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return ReactSharedInternals.H.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 	};
 }));
-//#endregion
-//#region node_modules/zustand/esm/react.mjs
+// node_modules/zustand/esm/react.mjs
 var import_react = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_production();
 })))(), 1);
@@ -6423,8 +6392,7 @@ var createImpl = (createState) => {
 	return useBoundStore;
 };
 var create = ((createState) => createState ? createImpl(createState) : createImpl);
-//#endregion
-//#region node_modules/zustand/esm/middleware/immer.mjs
+// node_modules/zustand/esm/middleware/immer.mjs
 var immerImpl = (initializer) => (set, get, store) => {
 	store.setState = (updater, replace, ...args) => {
 		return set(typeof updater === "function" ? produce(updater) : updater, replace, ...args);
@@ -6432,8 +6400,7 @@ var immerImpl = (initializer) => (set, get, store) => {
 	return initializer(store.setState, get, store);
 };
 var immer = immerImpl;
-//#endregion
-//#region src/store/slices/filter-slice.ts
+// src/store/slices/filter-slice.ts
 var createFilterSlice = (set) => ({
 	activeTagFilter: [],
 	activeStatusFilter: [],
@@ -6490,11 +6457,9 @@ var createFilterSlice = (set) => ({
 	setTechFilterMode: (mode) => set({ techFilterMode: mode }),
 	setTeamFilterMode: (mode) => set({ teamFilterMode: mode })
 });
-//#endregion
-//#region node_modules/nanoid/url-alphabet/index.js
+// node_modules/nanoid/url-alphabet/index.js
 var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
-//#endregion
-//#region node_modules/nanoid/index.js
+// node_modules/nanoid/index.js
 var GET_RANDOM_LIMIT = 65536;
 function fillRandom(buffer) {
 	let from = 0;
@@ -6587,8 +6552,7 @@ function customAlphabet(alphabet, defaultSize = 21) {
 	};
 }
 customAlphabet(urlAlphabet);
-//#endregion
-//#region src/store/internals.ts
+// src/store/internals.ts
 var nanoid = customAlphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 8);
 /** Resolve the pre-mutation workspace reference suitable for the undo stack.
 *  Inside an Immer producer, original(draft) returns the pre-produce ref —
@@ -6610,8 +6574,7 @@ function pushUndoSnapshot(s) {
 	if (s.undoStack.length > 25) s.undoStack.splice(0, s.undoStack.length - 25);
 	s.redoStack.length = 0;
 }
-//#endregion
-//#region src/store/slices/ui-slice.ts
+// src/store/slices/ui-slice.ts
 var batchBaseWs = null;
 var batchRedo = [];
 var batchUndo = [];
@@ -6747,8 +6710,7 @@ var createUiSlice = (set, get) => ({
 	} }),
 	cancelDelete: () => set({ pendingDelete: null })
 });
-//#endregion
-//#region src/store/slices/selection-slice.ts
+// src/store/slices/selection-slice.ts
 var createSelectionSlice = (set) => ({
 	selectedElementIds: [],
 	selectedRelationshipId: null,
@@ -6780,8 +6742,7 @@ var createSelectionSlice = (set) => ({
 		selectedGroupId: null
 	})
 });
-//#endregion
-//#region src/store/workspace-selectors.ts
+// src/store/workspace-selectors.ts
 function getFirstViewKey(workspace) {
 	return allViewsOf(workspace)[0]?.key ?? null;
 }
@@ -6833,8 +6794,7 @@ function getFocalScopeId(view) {
 		default: return;
 	}
 }
-//#endregion
-//#region src/lib/announce.ts
+// src/lib/announce.ts
 /** Announce a message to screen readers via the live region */
 function announce(message) {
 	if (typeof document === "undefined") return;
@@ -6846,8 +6806,7 @@ function announce(message) {
 		});
 	}
 }
-//#endregion
-//#region src/store/slices/navigation-slice.ts
+// src/store/slices/navigation-slice.ts
 /** If any Highlighter filter is non-empty, snapshot all four into
 *  `lastClearedHighlightFilters` and clear the active filters. Idempotent
 *  when filters are empty (preserves any pre-existing stash). Modes are
@@ -7000,8 +6959,7 @@ var createNavigationSlice = (set, get) => ({
 		s.selectedGroupId = null;
 	})
 });
-//#endregion
-//#region src/store/slices/element-slice.ts
+// src/store/slices/element-slice.ts
 /** Drop the ids from a view and prune relationship refs left without both endpoints. */
 function removeFromView(ws, view, ids) {
 	view.elements = view.elements.filter((e) => !ids.has(e.id));
@@ -7301,8 +7259,7 @@ var createElementSlice = (set, get) => ({
 		return createdIds;
 	}
 });
-//#endregion
-//#region src/store/slices/group-slice.ts
+// src/store/slices/group-slice.ts
 var createGroupSlice = (set, get) => ({
 	addGroup: (name, elementIds = []) => {
 		if (get().readOnly) return "";
@@ -7351,8 +7308,7 @@ var createGroupSlice = (set, get) => ({
 		if (s.selectedGroupId === id) s.selectedGroupId = null;
 	})
 });
-//#endregion
-//#region src/store/slices/relationship-slice.ts
+// src/store/slices/relationship-slice.ts
 /** Drop every step of `relId` from a dynamic view and recompute the view's
 *  derived element membership from the surviving steps. Dynamic membership
 *  exists only as a projection of the steps — leaving an element behind after
@@ -7512,8 +7468,7 @@ var createRelationshipSlice = (set, get) => ({
 		if (s.selectedRelationshipId === id) s.selectedRelationshipId = null;
 	})
 });
-//#endregion
-//#region src/lib/dynamicSteps.ts
+// src/lib/dynamicSteps.ts
 /** Elements a dynamic view's steps may connect, mirroring what the real
 *  Structurizr parser accepts (verified against CLI v2025.11.09):
 *  unscoped — people and software systems only; system-scoped — plus
@@ -7531,8 +7486,7 @@ function eligibleStepElements(ws, view) {
 function isSequenceView(view) {
 	return view?.type === "dynamic" && view.renderAs === "sequence";
 }
-//#endregion
-//#region src/store/slices/view-slice.ts
+// src/store/slices/view-slice.ts
 /** Drop the saved positions a full re-layout is meant to discard, leaving
 *  locked elements exactly where the user put them. Exported so tests can
 *  exercise the real implementation instead of a hand-copied stand-in. */
@@ -7826,8 +7780,7 @@ var createViewSlice = (set, get) => ({
 		}
 	})
 });
-//#endregion
-//#region src/store/builtin-tags.ts
+// src/store/builtin-tags.ts
 /** Tags that always exist and whose styles cannot be removed.
 *  'Relationship' is the built-in tag for all relationships and is
 *  included here so removeTagGlobal can't strip it from the model. */
@@ -7841,8 +7794,7 @@ var BUILTIN_TAGS = /* @__PURE__ */ new Set([
 	"Database"
 ]);
 [...BUILTIN_TAGS];
-//#endregion
-//#region src/store/slices/tag-style-slice.ts
+// src/store/slices/tag-style-slice.ts
 var createTagStyleSlice = (set) => ({
 	updateElementStyle: (style) => set((s) => {
 		if (s.readOnly) return;
@@ -7919,8 +7871,7 @@ var createTagStyleSlice = (set) => ({
 		s.activeTagFilter = s.activeTagFilter.filter((t) => t !== tag);
 	})
 });
-//#endregion
-//#region src/lib/scopeValidation.ts
+// src/lib/scopeValidation.ts
 function validateScope(workspace) {
 	const violations = [];
 	const { scope, model } = workspace;
@@ -7969,8 +7920,7 @@ function validateScope(workspace) {
 	});
 	return violations;
 }
-//#endregion
-//#region src/store/slices/undo-slice.ts
+// src/store/slices/undo-slice.ts
 var createUndoSlice = (set, get) => ({
 	undoStack: [],
 	redoStack: [],
@@ -8022,8 +7972,7 @@ var createUndoSlice = (set, get) => ({
 		s.scopeViolations = validateScope(ws);
 	})
 });
-//#endregion
-//#region src/store/slices/lifecycle-slice.ts
+// src/store/slices/lifecycle-slice.ts
 var createLifecycleSlice = (set, get) => ({
 	workspace: null,
 	scopeViolations: [],
@@ -8099,8 +8048,7 @@ var createLifecycleSlice = (set, get) => ({
 		if (patch.description !== void 0) ws.description = patch.description;
 	})
 });
-//#endregion
-//#region src/store/slices/dynamic-step-slice.ts
+// src/store/slices/dynamic-step-slice.ts
 var createDynamicStepSlice = (set) => ({
 	addDynamicStep: (viewKey, sourceId, destinationId, description) => set((s) => {
 		if (s.readOnly) return;
@@ -8190,8 +8138,7 @@ var createDynamicStepSlice = (set) => ({
 		s.layoutVersion += 1;
 	})
 });
-//#endregion
-//#region src/store/slices/deployment-slice.ts
+// src/store/slices/deployment-slice.ts
 function envByName(ws, environment) {
 	return (ws.model.deploymentEnvironments ?? []).find((e) => e.name === environment);
 }
@@ -8377,8 +8324,7 @@ var createDeploymentSlice = (set, get) => ({
 		target.name = trimmed;
 	})
 });
-//#endregion
-//#region src/store/workspace.ts
+// src/store/workspace.ts
 /**
 * Workspace store — composed of per-domain slices in ./slices/. Each slice
 * is a self-contained {state + actions} module that operates on the shared
@@ -8402,8 +8348,7 @@ var useWorkspaceStore = create()(immer((...a) => ({
 	...createTagStyleSlice(...a),
 	...createUndoSlice(...a)
 })));
-//#endregion
-//#region src/cli/diff.ts
+// src/cli/diff.ts
 /** Unified diff of two texts, 3 lines of context. Line-based LCS after
 *  trimming the common head and tail; returns '' when the texts are equal. */
 function unifiedDiff(label, before, after, context = 3) {
@@ -8465,8 +8410,7 @@ function unifiedDiff(label, before, after, context = 3) {
 	}
 	return out.join("\n") + "\n";
 }
-//#endregion
-//#region src/cli/lossyGuard.ts
+// src/cli/lossyGuard.ts
 /** The only `!` directive that survives a parse and serialize round trip
 *  (the parser stores it as `workspace.impliedRelationships`, the serializer
 *  writes it back). Every other directive (`!include`, `!const`, `!var`,
@@ -8505,8 +8449,7 @@ function firstLine(text) {
 	const nl = text.indexOf("\n");
 	return nl === -1 ? text : `${text.slice(0, nl)} ...`;
 }
-//#endregion
-//#region src/cli/viewKeys.ts
+// src/cli/viewKeys.ts
 /** The `--type` word for each view type; also the suffix of a default key. */
 var VIEW_TYPE_WORDS = {
 	landscape: "systemLandscape",
@@ -8547,8 +8490,7 @@ function withRenamedViews(result, renamed) {
 		}
 	};
 }
-//#endregion
-//#region src/cli/session.ts
+// src/cli/session.ts
 /** Loads `file` the way the app opens a .dsl (parseWorkspaceDocument with the
 *  sibling sidecar, then `loadWorkspace`). Throws ParseFailedError on parse
 *  errors, and LossyFileError when a rewrite would drop content unless
@@ -8678,8 +8620,7 @@ function writeAtomic(target, data) {
 		throw err;
 	}
 }
-//#endregion
-//#region src/cli/commands/shared.ts
+// src/cli/commands/shared.ts
 /** Opens the workspace a mutating command edits (`--file`, `--force`). */
 function openForEdit(args, ctx) {
 	return openSession(discoverWorkspace({
@@ -8714,12 +8655,10 @@ function requireFreeId(ws, id, own) {
 	if (own !== void 0) taken.delete(own);
 	if (taken.has(id)) throw new CliFailure("VALIDATION", `Identifier '${id}' is already in use.`);
 }
-//#endregion
-//#region src/cli/commands/types.ts
+// src/cli/commands/types.ts
 /** Boolean flags every mutating command accepts. */
 var MUTATING_BOOLEANS = ["dry-run", "force"];
-//#endregion
-//#region src/cli/commands/deployment.ts
+// src/cli/commands/deployment.ts
 function required$1(args, name) {
 	const value = flag(args, name);
 	if (value === void 0 || value === "true") throw new CliFailure("USAGE", `--${name} is required`);
@@ -8972,8 +8911,7 @@ var deploymentCommands = [{
 		return handler(openForEdit(args, ctx), args);
 	}
 }];
-//#endregion
-//#region src/cli/commands/dynamic.ts
+// src/cli/commands/dynamic.ts
 function required(args, name) {
 	const value = flag(args, name);
 	if (value === void 0 || value === "true") throw new CliFailure("USAGE", `--${name} is required`);
@@ -9055,8 +8993,7 @@ function move$1(session, args, viewKey) {
 	return finish$3(session, args, "step", viewKey, []);
 }
 function remove$1(session, args, viewKey) {
-	const count = dynamicView(session, viewKey).relationships.length;
-	const index = stepNumber(args, "index", count);
+	const index = stepNumber(args, "index", dynamicView(session, viewKey).relationships.length);
 	session.actions().deleteDynamicStep(viewKey, index - 1);
 	return finish$3(session, args, "step", viewKey, []);
 }
@@ -9097,8 +9034,7 @@ var dynamicCommands = [{
 		return handler(openForEdit(args, ctx), args, viewKey);
 	}
 }];
-//#endregion
-//#region src/cli/commands/views.ts
+// src/cli/commands/views.ts
 var DIRECTIONS = [
 	"TB",
 	"BT",
@@ -9397,8 +9333,7 @@ var viewCommands = [view, {
 		return finish$2("style", session, args, { styles: [`${sub}:${tag}`] }, []);
 	}
 }];
-//#endregion
-//#region src/cli/commands/apply.ts
+// src/cli/commands/apply.ts
 var STATUS = [
 	"Live",
 	"Planned",
@@ -10108,8 +10043,7 @@ function elementTags(session, id) {
 	return model.people.find((p) => p.id === id)?.tags ?? [];
 }
 var applyCommands = [apply];
-//#endregion
-//#region src/cli/commands/docs.ts
+// src/cli/commands/docs.ts
 /** Deployment and infrastructure nodes, matched by identifier only. */
 function findDeploymentElement(ws, ref) {
 	for (const env of ws.model.deploymentEnvironments ?? []) {
@@ -10296,8 +10230,7 @@ var docsCommands = [{
 		};
 	}
 }];
-//#endregion
-//#region src/cli/commands/elements.ts
+// src/cli/commands/elements.ts
 var ADD_TYPES = [
 	"person",
 	"system",
@@ -10594,8 +10527,7 @@ var elementCommands = [
 		}
 	}
 ];
-//#endregion
-//#region src/cli/export/browser.ts
+// src/cli/export/browser.ts
 var BROWSERS = [
 	{
 		name: "Google Chrome Canary",
@@ -10789,8 +10721,7 @@ function systemProbe(platform = process.platform) {
 		}
 	};
 }
-//#endregion
-//#region src/cli/export/cdp.ts
+// src/cli/export/cdp.ts
 /** Chrome DevTools Protocol over `--remote-debugging-pipe`: NUL-delimited JSON. */
 var CdpPipe = class {
 	nextId = 1;
@@ -10966,8 +10897,7 @@ async function openPage(cdp, url, opts = {}) {
 		}
 	};
 }
-//#endregion
-//#region src/cli/export/server.ts
+// src/cli/export/server.ts
 var CONTENT_TYPES = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -11037,8 +10967,7 @@ async function startStaticServer(dir) {
 		})
 	};
 }
-//#endregion
-//#region src/cli/commands/export.ts
+// src/cli/commands/export.ts
 var HARD_TIMEOUT_MS = 6e4;
 var POLL_MS = 100;
 var defaultDeps = {
@@ -11186,8 +11115,7 @@ function createExportCommand(deps) {
 	};
 }
 var exportCommands = [createExportCommand(defaultDeps)];
-//#endregion
-//#region src/cli/commands/read.ts
+// src/cli/commands/read.ts
 var ELEMENT_TYPES = [
 	"person",
 	"softwareSystem",
@@ -11359,8 +11287,7 @@ var readCommands = [
 		}
 	}
 ];
-//#endregion
-//#region src/cli/commands/relationships.ts
+// src/cli/commands/relationships.ts
 function csv(value) {
 	return (value ?? "").split(",").map((t) => t.trim()).filter(Boolean);
 }
@@ -11507,8 +11434,7 @@ var relationshipCommands = [
 		}
 	}
 ];
-//#endregion
-//#region src/lib/ai/sweep.ts
+// src/lib/ai/sweep.ts
 /**
 * Every instantly-detectable missing-info gap, in sweep order: titles first
 * (most glaring), then descriptions, technologies, and untyped relationships.
@@ -11587,8 +11513,7 @@ function healthFieldCounts(ws, scopeIds) {
 		pct: total === 0 ? 100 : Math.round(filled / total * 100)
 	};
 }
-//#endregion
-//#region src/lib/modelIntegrity.ts
+// src/lib/modelIntegrity.ts
 /**
 * Walk the model defensively, tolerating any shape of corruption (missing
 * arrays, non-array values, non-object entries) without throwing. Returns
@@ -11773,8 +11698,7 @@ function checkModelIntegrity(ws) {
 	}
 	return violations;
 }
-//#endregion
-//#region src/lib/templates/bigBank.ts
+// src/lib/templates/bigBank.ts
 /** Big Bank plc — classic Structurizr example workspace */
 function createBigBankSample() {
 	return {
@@ -12366,8 +12290,7 @@ function createBigBankSample() {
 		}
 	};
 }
-//#endregion
-//#region src/lib/templates/microservices.ts
+// src/lib/templates/microservices.ts
 /** Microservices architecture — API gateway + services + message broker */
 function createMicroservicesTemplate() {
 	return {
@@ -12655,8 +12578,7 @@ function createMicroservicesTemplate() {
 		}
 	};
 }
-//#endregion
-//#region src/lib/templates/monolith.ts
+// src/lib/templates/monolith.ts
 /** Monolithic architecture — frontend, backend, and database */
 function createMonolithTemplate() {
 	return {
@@ -12902,8 +12824,7 @@ function createMonolithTemplate() {
 		}
 	};
 }
-//#endregion
-//#region src/lib/templates/eventDriven.ts
+// src/lib/templates/eventDriven.ts
 /** Event-driven architecture — producers, Kafka, consumers, data lake */
 function createEventDrivenTemplate() {
 	return {
@@ -13250,8 +13171,7 @@ function createEventDrivenTemplate() {
 		}
 	};
 }
-//#endregion
-//#region src/lib/templates/blank.ts
+// src/lib/templates/blank.ts
 /** Empty workspace for starting from scratch.
 *  For softwaresystem scope, seeds a placeholder software system plus a systemContext
 *  view pointing to it, since a systemContext view requires a software system reference.
@@ -13307,8 +13227,7 @@ function createBlankWorkspace(scope) {
 		}
 	};
 }
-//#endregion
-//#region src/cli/commands/workspace.ts
+// src/cli/commands/workspace.ts
 var TEMPLATES = {
 	blank: () => createBlankWorkspace(),
 	microservices: createMicroservicesTemplate,
@@ -13431,8 +13350,7 @@ var GAP_KIND = {
 	tech: "missing-technology",
 	rel: "missing-relationship-label"
 };
-//#endregion
-//#region src/cli/commands/index.ts
+// src/cli/commands/index.ts
 /** Every command, in help order. New command modules register here. */
 var COMMANDS = [
 	...[init, {
@@ -13507,8 +13425,7 @@ var COMMANDS = [
 	...deploymentCommands,
 	...exportCommands
 ];
-//#endregion
-//#region src/cli/help.ts
+// src/cli/help.ts
 var GLOBAL_FLAGS = [
 	"--pretty (human-readable output)",
 	"--file <dsl> (workspace file; discovered from the cwd when omitted)",
@@ -13617,8 +13534,7 @@ function formatHelp(result) {
 	lines.push("", "Global flags:", ...data.globalFlags.map((f) => `  ${f}`));
 	return lines.join("\n");
 }
-//#endregion
-//#region src/cli/output.ts
+// src/cli/output.ts
 var EXIT = {
 	OK: 0,
 	USAGE: 1,
@@ -13654,8 +13570,7 @@ function formatResult(result, pretty) {
 	if (result.data !== void 0) lines.push(JSON.stringify(result.data, null, 2));
 	return lines.join("\n");
 }
-//#endregion
-//#region src/cli/main.ts
+// src/cli/main.ts
 var VERSION = "0.4.0";
 function failure(command, err) {
 	return {
@@ -13754,12 +13669,10 @@ async function runCli(argv, io) {
 	io.stdout(text + "\n");
 	return exitCodeFor(result);
 }
-//#endregion
-//#region src/cli/bin.ts
+// src/cli/bin.ts
 process.exitCode = await runCli(process.argv.slice(2), {
 	cwd: process.cwd(),
 	stdout: (text) => process.stdout.write(text),
 	stderr: (text) => process.stderr.write(text)
 });
-//#endregion
 export {};
