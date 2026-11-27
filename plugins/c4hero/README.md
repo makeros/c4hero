@@ -25,7 +25,7 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
 
 ## What is included
 
-- Skills: `c4hero-modeling` (CLI workflow and C4 rules), `structurizr-dsl` (syntax reference for hand edits), `model-from-codebase` (derive a model from manifests and docs).
+- Skills: `c4hero-modeling` (CLI workflow and C4 rules), `structurizr-dsl` (syntax reference for hand edits), `model-from-codebase` (derive a model, with deployment environments and views, from manifests, infrastructure files and docs).
 - Commands: `/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:trace` (trace a scenario such as checkout through the code and draw it as a sequence diagram), `/c4hero:export`.
 - Agent: `architecture-modeler` for multi-step modelling jobs.
 - Hooks:

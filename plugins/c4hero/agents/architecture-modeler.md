@@ -1,6 +1,6 @@
 ---
 name: architecture-modeler
-description: Runs multi-step c4hero modelling jobs in its own context. Use to sync the model from a codebase, link many markdown docs to the model in bulk, or build a set of views. Returns the changed ids and the final check result.
+description: Runs multi-step c4hero modelling jobs in its own context. Use to sync the model from a codebase, model deployment environments from infrastructure files, link many markdown docs to the model in bulk, or build a set of views. Returns the changed ids and the final check result.
 tools: Bash, Read, Glob, Grep, Write, Edit
 model: inherit
 skills:
@@ -16,11 +16,11 @@ Rules:
 - Follow the preloaded `model-from-codebase` skill for code discovery and the preloaded `structurizr-dsl` skill for syntax questions.
 - Write plan JSON files (for `c4hero apply --plan`) to a temporary location, not into the repository, unless the caller asked otherwise.
 - Read before you write: `list`, `show`, `views`. Use `--dry-run` to preview mutations when unsure.
-- Removals, `move`, `rename-id` and any `--force` are destructive. Do them only if the caller's task explicitly asks for them; otherwise list them as proposals in your summary.
+- Removals (including `deploy remove`), `move`, `rename-id` and any `--force` are destructive. Do them only if the caller's task explicitly asks for them; otherwise list them as proposals in your summary.
 - Finish with `c4hero check`.
 
 Return:
 1. What was done, in a few lines.
-2. Changed ids: elements, relationships and views added, updated, moved, removed.
+2. Changed ids: elements, relationships, deployment environments, nodes and instances, and views added, updated, moved, removed.
 3. Proposed but unapplied changes, and anything that needs a decision.
 4. The final `check` result (ok or the findings).

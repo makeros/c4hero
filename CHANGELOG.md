@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.5.0: deployment views from infrastructure files.**
+  `model-from-codebase` and `/c4hero:sync-from-code` now turn
+  docker-compose, Kustomize overlays, Helm values files, Terraform
+  workspaces and serverless stages into one deployment environment each,
+  with deployment nodes, container instances (replica counts and HPA ranges
+  as `instances`) and infrastructure nodes such as ingresses, and propose
+  them with the file each one came from. After approval they are written in
+  the same plan as the containers, with one deployment view per
+  environment. In update mode, nodes that no longer appear are asked about
+  and removed with `c4hero deploy remove`. Cost and sizing data and live
+  cloud state are not read.
 - **Claude Code plugin 0.4.0: `/c4hero:trace <scenario>`.** Follows a
   scenario such as checkout from its entry point through the code across
   containers, data stores, queues and external APIs, and proposes ordered
