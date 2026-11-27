@@ -26,7 +26,7 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
 ## What is included
 
 - Skills: `c4hero-modeling` (CLI workflow and C4 rules), `structurizr-dsl` (syntax reference for hand edits), `model-from-codebase` (derive a model, with deployment environments and views, from manifests, infrastructure files and docs).
-- Commands: `/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:trace` (trace a scenario such as checkout through the code and draw it as a sequence diagram), `/c4hero:export` (one view, several, or `all` in one browser session).
+- Commands: `/c4hero:bootstrap` (create the first model of a repository that has none), `/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:trace` (trace a scenario such as checkout through the code and draw it as a sequence diagram), `/c4hero:export` (one view, several, or `all` in one browser session).
 - Agent: `architecture-modeler` for multi-step modelling jobs.
 - Hooks:
   - Before Edit, Write or MultiEdit on a `.c4hero.json` sidecar, denies the edit and tells Claude to change the sidecar through the CLI (`view update --render-as/--sequence-order`, `apply --plan`) instead. The app and CLI still write the sidecar, and writes made through Bash are not blocked.

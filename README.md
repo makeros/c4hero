@@ -54,7 +54,7 @@ A more detailed feature catalogue lives in [`docs/FEATURES.md`](docs/FEATURES.md
 
 ## Use with Claude Code
 
-The c4hero plugin lets Claude Code model your architecture through a CLI built on c4hero's own parser and serializer, so edits stay valid Structurizr DSL. It adds skills for modelling and DSL syntax, slash commands (`/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:export`), a hook that checks every `.dsl` edit, and diagram export.
+The c4hero plugin lets Claude Code model your architecture through a CLI built on c4hero's own parser and serializer, so edits stay valid Structurizr DSL. It adds skills for modelling and DSL syntax, slash commands (`/c4hero:bootstrap`, `/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:export`), a hook that checks every `.dsl` edit, and diagram export.
 
 ```
 /plugin marketplace add c4hero/c4hero

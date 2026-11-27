@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.7.0: `/c4hero:bootstrap`.** A starting point for
+  a repository with no `.dsl` workspace. It confirms the product name and
+  where the workspace file goes, proposes people, software systems,
+  containers and relationships with the file each one comes from, and after
+  approval writes them with `init` and `apply`, links existing markdown docs
+  and ends with a clean `check`, leaving a system context view and a
+  container view. `/c4hero:sync-from-code` and `/c4hero:trace` now point
+  repositories without a workspace to it. Components and deployment are left
+  to the other commands.
 - **Claude Code plugin 0.6.0: export several views in one call.**
   `c4hero export --all` or `--views a,b,c` with `--out-dir <dir>` writes
   `<dir>/<viewKey>.<format>` for each view from one browser launch instead
