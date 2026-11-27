@@ -74,13 +74,14 @@ function readExisting(page: string): ExistingPage | null {
 
 /** Changes whenever a re-export could render differently: the CLI version,
  *  the export viewer build (its index.html names content-hashed assets), the
- *  export options and the workspace files. */
-function fingerprintOf(file: string, viewerDir: string, format: string, theme: string): string {
+ *  export options, and what export hands the viewer: the DSL with its
+ *  `!include`s inlined, and the sidecar. */
+function fingerprintOf(source: string, file: string, viewerDir: string, format: string, theme: string): string {
   const sidecar = path.join(path.dirname(file), sidecarName(path.basename(file)))
   const viewerIndex = path.join(viewerDir, 'index.html')
   const hash = createHash('sha256')
-  for (const part of [VERSION, format, theme]) hash.update(`${part}\0`)
-  for (const part of [viewerIndex, file, sidecar]) {
+  for (const part of [VERSION, format, theme, source]) hash.update(`${part}\0`)
+  for (const part of [viewerIndex, sidecar]) {
     if (existsSync(part)) hash.update(readFileSync(part))
     hash.update('\0')
   }
@@ -202,7 +203,8 @@ export function createOverviewCommand(deps: ExportDeps): CommandModule {
       if (theme !== 'light' && theme !== 'dark') throw new CliFailure('USAGE', '--theme must be light or dark')
 
       const file = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
-      const ws = openSession(file, { force: true }).workspace()
+      const session = openSession(file, { force: true, readOnly: true })
+      const ws = session.workspace()
       const root = projectRootFor(file)
       const dirFlag = flag(args, 'dir')
       const dir = dirFlag !== undefined ? path.resolve(ctx.cwd, dirFlag) : path.join(root, DEFAULT_DIR)
@@ -221,7 +223,7 @@ export function createOverviewCommand(deps: ExportDeps): CommandModule {
       const page = path.join(dir, PAGE)
       const imagesDir = path.join(dir, IMAGES)
       const existing = readExisting(page)
-      const fingerprint = fingerprintOf(file, deps.viewerDir(), format, theme)
+      const fingerprint = fingerprintOf(session.source, file, deps.viewerDir(), format, theme)
       const reuse = existing?.fingerprint === fingerprint
       const imageOf = (key: string) => path.join(imagesDir, `${key}.${format}`)
       const stale = views.map((v) => v.key).filter((k) => !reuse || !existsSync(imageOf(k)))

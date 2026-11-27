@@ -135,6 +135,35 @@ describe('overview command', () => {
     expect(f.rendered).toEqual(keys)
   })
 
+  it('documents a workspace split with !include and re-exports when an included file changes', async () => {
+    const ws = createBigBankSample()
+    const full = serializeDSL(ws)
+    const people = ws.model.people.map((p) => `${p.id} = person "${p.name}" "${p.description ?? ''}"`).join('\n')
+    // Move the people into an included fragment; the rest of the model stays in bank.dsl.
+    const withoutPeople = full
+      .split('\n')
+      .filter((line) => !ws.model.people.some((p) => line.trim().startsWith(`${p.id} = person `)))
+      .join('\n')
+      .replace(/model \{\n/, 'model {\n!include people.dsl\n')
+    writeFileSync(path.join(dir, 'people.dsl'), people + '\n')
+    writeFileSync(file, withoutPeople)
+    expect(withoutPeople).toContain('!include people.dsl')
+    expect(withoutPeople).not.toContain(`"${ws.model.people[0].name}"`)
+    const first = await run(fakes().deps)
+    expect(first.ok).toBe(true)
+    expect(readPage()).toContain(ws.model.people[0].name)
+
+    const unchanged = fakes()
+    await run(unchanged.deps)
+    expect(unchanged.rendered).toEqual([])
+
+    writeFileSync(path.join(dir, 'people.dsl'), people.replace(ws.model.people[0].description ?? '', 'Edited in the fragment') + '\n')
+    const f = fakes()
+    await run(f.deps)
+    expect(f.rendered).toEqual(keys)
+    expect(readPage()).toContain('Edited in the fragment')
+  })
+
   it('re-exports only a view whose image is missing', async () => {
     await run(fakes().deps)
     rmSync(path.join(dir, 'docs/architecture/images', `${keys[1]}.png`))

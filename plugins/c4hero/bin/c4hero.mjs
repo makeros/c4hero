@@ -9348,7 +9348,7 @@ function levelOf(parents, elementId) {
 	};
 }
 /** The element a group lives in (system or container), or undefined for top-level and empty groups. */
-function scopeOf(ws, g) {
+function scopeOf$1(ws, g) {
 	const parents = parentMap(ws);
 	for (const id of g.elementIds) {
 		const level = levelOf(parents, id);
@@ -9360,7 +9360,7 @@ function scopeOf(ws, g) {
 function groupRef(ws, g) {
 	const path = groupPath(ws, g);
 	if (ws.model.groups.filter((o) => o.id !== g.id && groupPath(ws, o) === path).length === 0) return path;
-	const scope = scopeOf(ws, g);
+	const scope = scopeOf$1(ws, g);
 	return scope ? `${scope}:${path}` : path;
 }
 /** Resolves a group by plan ref, path, `<scope>:<path>` or unique name.
@@ -9376,14 +9376,14 @@ function resolveGroup(ws, ref, planRefs = {}) {
 		if (matches.length > 1) throw new CliFailure("AMBIGUOUS", `'${ref}' matches ${matches.length} groups by ${what}. Use the group's path, or <system or container id>:<path>.`, matches.map((g) => groupRef(ws, g)));
 	};
 	const samePath = groups.filter((g) => groupPath(ws, g) === ref);
-	const topLevel = samePath.filter((g) => scopeOf(ws, g) === void 0);
+	const topLevel = samePath.filter((g) => scopeOf$1(ws, g) === void 0);
 	const byPath = pick(samePath.length > 1 && topLevel.length === 1 ? topLevel : samePath, "path");
 	if (byPath) return byPath;
 	const colon = ref.indexOf(":");
 	if (colon > 0) {
 		const scope = ref.slice(0, colon);
 		const path = ref.slice(colon + 1);
-		const scoped = pick(groups.filter((g) => groupPath(ws, g) === path && scopeOf(ws, g) === scope), "path");
+		const scoped = pick(groups.filter((g) => groupPath(ws, g) === path && scopeOf$1(ws, g) === scope), "path");
 		if (scoped) return scoped;
 	}
 	const byName = pick(groups.filter((g) => g.name === ref), "name");
@@ -9557,7 +9557,7 @@ function describeGroup(ws, g) {
 		path: groupPath(ws, g),
 		name: g.name,
 		parent: parent ? groupRef(ws, parent) : null,
-		scope: scopeOf(ws, g) ?? null,
+		scope: scopeOf$1(ws, g) ?? null,
 		members: g.elementIds
 	};
 }
@@ -12024,21 +12024,19 @@ function readExisting(page) {
 }
 /** Changes whenever a re-export could render differently: the CLI version,
 *  the export viewer build (its index.html names content-hashed assets), the
-*  export options and the workspace files. */
-function fingerprintOf(file, viewerDir, format, theme) {
+*  export options, and what export hands the viewer: the DSL with its
+*  `!include`s inlined, and the sidecar. */
+function fingerprintOf(source, file, viewerDir, format, theme) {
 	const sidecar = path.join(path.dirname(file), sidecarName(path.basename(file)));
 	const viewerIndex = path.join(viewerDir, "index.html");
 	const hash = createHash("sha256");
 	for (const part of [
 		VERSION$1,
 		format,
-		theme
+		theme,
+		source
 	]) hash.update(`${part}\0`);
-	for (const part of [
-		viewerIndex,
-		file,
-		sidecar
-	]) {
+	for (const part of [viewerIndex, sidecar]) {
 		if (existsSync(part)) hash.update(readFileSync(part));
 		hash.update("\0");
 	}
@@ -12203,7 +12201,11 @@ function createOverviewCommand(deps) {
 				file: flag(args, "file"),
 				cwd: ctx.cwd
 			});
-			const ws = openSession(file, { force: true }).workspace();
+			const session = openSession(file, {
+				force: true,
+				readOnly: true
+			});
+			const ws = session.workspace();
 			const root = projectRootFor(file);
 			const dirFlag = flag(args, "dir");
 			const dir = dirFlag !== void 0 ? path.resolve(ctx.cwd, dirFlag) : path.join(root, DEFAULT_DIR);
@@ -12218,7 +12220,7 @@ function createOverviewCommand(deps) {
 			const page = path.join(dir, PAGE);
 			const imagesDir = path.join(dir, IMAGES);
 			const existing = readExisting(page);
-			const fingerprint = fingerprintOf(file, deps.viewerDir(), format, theme);
+			const fingerprint = fingerprintOf(session.source, file, deps.viewerDir(), format, theme);
 			const reuse = existing?.fingerprint === fingerprint;
 			const imageOf = (key) => path.join(imagesDir, `${key}.${format}`);
 			const stale = views.map((v) => v.key).filter((k) => !reuse || !existsSync(imageOf(k)));
