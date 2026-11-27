@@ -325,7 +325,8 @@ and by running `c4hero check`.
 | Construct | What happens |
 | --- | --- |
 | Comments (`//`, `#`, `/* */`) | Discarded by the lexer |
-| `!include`, `!const`, `!var`, `!identifiers`, `!docs`, `!adrs`, `!script`, `!element`, `!ref` and every other `!` directive | Dropped. Only `!impliedRelationships true\|false` survives |
+| `!include` | Resolved for reading and `check` (local files and directories of `.dsl` files, relative to the including file; not URLs). The CLI never rewrites such a workspace, even with `--force` |
+| `!const`, `!var`, `!identifiers`, `!docs`, `!adrs`, `!script`, `!element`, `!ref` and every other `!` directive | Dropped. Only `!impliedRelationships true\|false` survives |
 | `branding`, `terminology`, `animation { }`, `users`, `visibility`, `theme`, `themes` | Parsed, not modelled, dropped |
 | `perspectives { }` | Skipped, dropped |
 | Workspace-level `properties { }` | Skipped, dropped |

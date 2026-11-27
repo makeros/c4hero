@@ -32,7 +32,7 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
   - Before Edit, Write or MultiEdit on a `.c4hero.json` sidecar, denies the edit and tells Claude to change the sidecar through the CLI (`view update --render-as/--sequence-order`, `apply --plan`) instead. The app and CLI still write the sidecar, and writes made through Bash are not blocked.
   - After Edit, Write or MultiEdit on a `.dsl` file, runs `c4hero check`. Parse and integrity errors are returned to Claude (exit 2) with the exact command to re-run, so it fixes them. Lines the parser tolerates but cannot model are only noted on stderr.
   - Before Claude stops, runs `c4hero check --fast` on every `.dsl` file git reports as modified, added, renamed or untracked, which catches changes made through Bash (sed, heredocs, scripts). Errors are returned to Claude (exit 2) and it keeps working to fix them. It blocks at most once per turn, does nothing outside a git repository, and adds about 40 ms when no `.dsl` file changed.
-  - Both `.dsl` hooks skip workspaces using `!include` (includes are not resolved), and a git or CLI failure or timeout never blocks.
+  - Both `.dsl` hooks validate workspaces split with `!include`: an edited included file is checked through the workspace that includes it, and each error names the file it is in. A git or CLI failure or timeout never blocks.
 
 ## See your diagrams
 
@@ -66,7 +66,8 @@ Every command prints JSON (`--pretty` for humans). `c4hero help` lists all comma
 
 ## Known limitations
 
-- Files with comments, `!include`, `!docs`, `!adrs` or `!identifiers` are refused by mutating commands, because re-serialising would drop them. Pass `--force` to accept the loss, or edit by hand (see the `structurizr-dsl` skill).
+- Files with comments, `!docs`, `!adrs` or `!identifiers` are refused by mutating commands, because re-serialising would drop them. Pass `--force` to accept the loss, or edit by hand (see the `structurizr-dsl` skill).
+- Workspaces split with `!include` can be read, checked and exported, but mutating commands refuse them even with `--force`; edit their files by hand. Only local includes are resolved, and a directory include reads only its `.dsl` files.
 - Relationships are addressed as `src->dst` (plus `--description` for parallel edges). Their ids are regenerated on every parse and are not stable.
 - Deployment environments cannot be removed through the CLI.
 - Large views can produce very large SVG exports.

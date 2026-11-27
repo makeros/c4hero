@@ -129,7 +129,12 @@ The CLI rewrites the whole file canonically, so it refuses (exit 3) when the
 file has content it would drop: comments, `!include`, `!const`/`!var`, or
 unmodelled constructs such as `branding` and `terminology`.
 `error.candidates` lists each finding with its line. Read commands and `check`
-never refuse (findings appear as `info`).
+never refuse (findings appear as `info`). They resolve local `!include`s, so a
+workspace split across files reads and checks as one; an error in an included
+file carries that file in `file`.
+
+A workspace that uses `!include` is refused even with `--force`: the CLI never
+writes into included files. Skip steps 1 to 3 and hand-edit (step 4).
 
 1. Explain to the user what would be lost, from `candidates`.
 2. Ask the user which they prefer. Do not choose for them.
@@ -139,8 +144,8 @@ never refuse (findings appear as `info`).
    skill. A hook runs `c4hero check` after every Edit or Write of a `.dsl` file
    and reports errors back. Changes made through Bash are only checked when you
    try to finish (a Stop hook checks every `.dsl` file git sees as changed), so
-   after a Bash edit run `c4hero check` yourself. Both hooks skip workspaces
-   that use `!include`.
+   after a Bash edit run `c4hero check` yourself. Both hooks resolve
+   `!include`: editing an included file checks the workspace that includes it.
 
 ## Docs, properties, sidecar
 

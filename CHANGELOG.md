@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.10.0: workspaces split with `!include`.** `check`,
+  `list`, `show`, `views`, `graph` and `export` resolve local
+  `!include <file|directory>` relative to the including file (a directory
+  brings in every `.dsl` file below it, in path order), so a workspace split
+  across files reads and validates as one. An error in an included file
+  names that file and its own line. `check --file` on an included file
+  checks the workspace that includes it, and discovery without `--file`
+  picks the root file instead of failing with `MULTIPLE_WORKSPACES`. The
+  post-edit and Stop hooks now validate these workspaces instead of
+  skipping them. Mutating commands still refuse them with `LOSSY_FILE`, now
+  even with `--force`, because the CLI never writes into included files.
+  Remote (URL) includes are not resolved.
 - **Claude Code plugin 0.9.0: `/c4hero:review-model` scores the model and
   asks what it cannot know.** The review opens with the model health from
   `c4hero check` (filled names, descriptions, technologies and relationship

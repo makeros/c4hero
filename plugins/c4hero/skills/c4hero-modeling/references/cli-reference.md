@@ -30,14 +30,15 @@ One JSON object on stdout: `{ ok, command, file?, changed?, data?, warnings[], e
 | 0 | | ok |
 | 1 | `USAGE`, `UNKNOWN_COMMAND`, `NOT_FOUND`, `AMBIGUOUS`, `MULTIPLE_WORKSPACES` | bad arguments or lookup; `candidates` lists alternatives (closest matches, ambiguous matches or the `.dsl` files found) |
 | 2 | `PARSE_FAILED`, `VALIDATION` | DSL has parse errors (`candidates` = `line N: ...`), or the operation is invalid (e.g. moving a container into a container, an invalid or already used `--id`) |
-| 3 | `LOSSY_FILE` | rewrite would drop comments, `!include`, `!const`/`!var`, `branding`, `terminology` and similar; `candidates` = findings with lines. `--force` overrides |
+| 3 | `LOSSY_FILE` | rewrite would drop comments, `!const`/`!var`, `branding`, `terminology` and similar; `candidates` = findings with lines. `--force` overrides. A workspace with `!include` is always refused, even with `--force` (the CLI never writes into included files) |
 | 4 | `EXPORT_ENV` | no usable Chromium-based browser, or the plugin's export viewer is missing (reinstall the plugin) |
 | 5 | `INTERNAL` | unexpected failure (a bug or an unhandled filesystem error); still one JSON object, never a stack trace. `C4HERO_DEBUG=1` prints the stack to stderr |
 
 ## Global behaviour
 
 - Global flags: `--pretty`, `--file <dsl>`, `--help`.
-- Workspace discovery: `--file`, else `.c4hero/config.json` `{"workspace": "..."}`, else the single `.dsl` under the git root (skips `node_modules`, `dist*`, dot-dirs). Several found: `MULTIPLE_WORKSPACES`.
+- Workspace discovery: `--file`, else `.c4hero/config.json` `{"workspace": "..."}`, else the single `.dsl` under the git root (skips `node_modules`, `dist*`, dot-dirs, and files another `.dsl` there `!include`s). Several found: `MULTIPLE_WORKSPACES`.
+- `!include`: read commands, `check` and `export` resolve local `!include <file|directory>` relative to the including file. A directory includes every `.dsl` file below it, recursively, in path order. Paths must stay inside the git root. Remote (URL) includes are not resolved. A missing, cyclic or out-of-root include fails read commands with `PARSE_FAILED` and is an `include` error in `check`.
 - Unknown flags are rejected with `USAGE`: the message names them and `candidates` lists every flag the command accepts (`c4hero help <command>` lists them too). A typo such as `--descripton` never silently does nothing.
 - Boolean flags (`--dry-run`, `--force`, `--external`, `--create`, `--fast`, `--overwrite`, `--response`, `--all`, `--temp`) are on when present and off for `--flag=false`.
 - Every mutating command takes `--dry-run` (no write; unified diff in `data.diff`) and `--force` (accept `LOSSY_FILE`). Writes are atomic (temp file plus rename); the sidecar is written next to the `.dsl` as `<name>.c4hero.json` only when it has data.
@@ -53,7 +54,7 @@ Creates a workspace from a template. Data: `{ template, name, sidecar }`. Refuse
 
 ### check
 `c4hero check [--fast] [--file <dsl>]`
-Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`. Kinds seen: `parse`, `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only. The post-edit hook runs the full check, blocks only on `errors` and notes `lossy-*` info without blocking. The Stop hook runs `--fast` on every `.dsl` file git reports as changed and blocks only on `errors`.
+Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`, and `file` (relative to the workspace file's directory) when the line is in an included file. Kinds seen: `parse`, `include` (a missing, cyclic or out-of-root `!include` is an error, a remote one a warning), `not-a-workspace` (warning), `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only. `--file` naming a fragment (a file with no `workspace` block) checks the workspace under the git root that includes it: `file` is that workspace and `data.fragment` the file you named; when several include it, the first in path order is checked and a warning names the others. The post-edit hook runs the full check, blocks only on `errors` and notes `lossy-*` info without blocking. The Stop hook runs `--fast` on every `.dsl` file git reports as changed and blocks only on `errors`.
 
 ### apply
 `c4hero apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]`
