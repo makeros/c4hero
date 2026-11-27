@@ -1,7 +1,7 @@
 ---
 title: "Keep a changelog for the plugin"
 id: "019"
-status: in-progress
+status: completed
 priority: low
 type: docs
 tags: ["plugin", "docs"]
@@ -18,6 +18,7 @@ verify:
   - type: bash
     run: "grep -q '## \\[0.2.0\\]' plugins/c4hero/CHANGELOG.md"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Keep a changelog for the plugin
