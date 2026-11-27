@@ -103,3 +103,29 @@ describe('read commands', () => {
     expect(local.edges.every((e) => ids.has((e as unknown as { source: string }).source))).toBe(true)
   })
 })
+
+describe('read commands on a workspace split by !include', () => {
+  const fixtureDir = path.resolve(__dirname, '../__fixtures__/include')
+  const runOn = async (...argv: string[]) => {
+    const args = parseArgs(argv)
+    return readCommands.find((c) => c.name === args.command)!.run(args, { cwd: fixtureDir })
+  }
+  const fixture = path.join(fixtureDir, 'workspace.dsl')
+
+  it('list shows elements from both files', async () => {
+    const data = (await runOn('list', '--file', fixture)).data as { elements: { id: string }[] }
+    expect(data.elements.map((e) => e.id)).toEqual(['customer', 'shop', 'payments'])
+  })
+
+  it('show, views and graph read across the included file', async () => {
+    const shop = (await runOn('show', 'shop', '--file', fixture)).data as { incoming: unknown[]; outgoing: unknown[]; views: string[] }
+    expect(shop.incoming).toHaveLength(1)
+    expect(shop.outgoing).toHaveLength(1)
+    expect(shop.views).toEqual(['shop-context'])
+    const views = (await runOn('views', '--file', fixture)).data as { views: { key: string }[] }
+    expect(views.views.map((v) => v.key)).toEqual(['shop-context'])
+    const graph = (await runOn('graph', '--file', fixture)).data as { nodes: unknown[]; edges: unknown[] }
+    expect(graph.nodes).toHaveLength(3)
+    expect(graph.edges).toHaveLength(2)
+  })
+})

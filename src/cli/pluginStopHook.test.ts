@@ -99,7 +99,7 @@ describe('Stop hook check-changed-dsl.mjs', () => {
     })
 
     describe('with a workspace split by !include', () => {
-      const SPLIT = VALID.replace(/    u = person.*\n    s = softwareSystem.*\n/, '    !include model.dsl\n')
+      const SPLIT = VALID.replace(/ {4}u = person.*\n {4}s = softwareSystem.*\n/, '    !include model.dsl\n')
       const MODEL = 'u = person "User" "A user"\ns = softwareSystem "Sys" "A system"\n'
 
       beforeEach(() => {

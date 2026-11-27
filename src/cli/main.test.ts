@@ -295,3 +295,28 @@ describe('unexpected errors', () => {
     }
   })
 })
+
+describe('a workspace split by !include, end to end', () => {
+  beforeEach(() => {
+    mkdirSync(path.join(dir, '.git'))
+    writeFileSync(path.join(dir, 'workspace.dsl'), 'workspace {\n  model {\n    !include model.dsl\n    u -> s "Uses"\n  }\n}\n')
+    writeFileSync(path.join(dir, 'model.dsl'), 'u = person "User"\ns = softwareSystem "Sys"\n')
+  })
+
+  it('is discovered without --file, checks clean and lists elements from both files', async () => {
+    expect((await c4('check')).code).toBe(0)
+    const list = (await c4('list')).json.data as unknown as { elements: { id: string }[] }
+    expect(list.elements.map((e) => e.id)).toEqual(['u', 's'])
+  })
+
+  it('mutating commands refuse it with LOSSY_FILE (exit 3), even with --force, and write nothing', async () => {
+    const before = dsl()
+    for (const force of [[], ['--force']]) {
+      const out = await c4('add', 'person', '--name', 'P', ...force)
+      expect(out.code).toBe(3)
+      expect(out.json.error?.code).toBe('LOSSY_FILE')
+      expect(out.json.error?.candidates).toEqual(['line 3: directive `!include model.dsl`'])
+    }
+    expect(dsl()).toBe(before)
+  })
+})
