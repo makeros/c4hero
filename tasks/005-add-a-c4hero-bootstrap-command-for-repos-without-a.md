@@ -1,7 +1,7 @@
 ---
 title: "Add a /c4hero:bootstrap command for repos without a model"
 id: "005"
-status: in-progress
+status: completed
 priority: medium
 type: feature
 tags: ["plugin", "command"]
@@ -18,6 +18,7 @@ verify:
     check: "The new workspace has a system context view and a container view"
   - type: bash
     run: "node scripts/check-skill-dsl-examples.mjs"
+completed_at: 2026-11-27
 ---
 
 # Add a /c4hero:bootstrap command for repos without a model
