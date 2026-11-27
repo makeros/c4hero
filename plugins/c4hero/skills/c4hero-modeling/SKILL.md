@@ -41,7 +41,8 @@ unknown flags are rejected. Full flags and shapes: [cli-reference.md](./referenc
 3. **Check.** `c4hero check` after every batch of changes. Fix `errors`, then
    read `warnings` (missing descriptions or technology, orphans, missing doc
    files) and fix those that matter.
-4. **Export** (only if asked). `c4hero export --view <key> --format png|svg`.
+4. **Export** (only if asked). `c4hero export --view <key> --format png|svg`,
+   or `--all` / `--views a,b,c` with `--out-dir <dir>` for several.
 
 The CLI finds the workspace itself: `--file`, else `.c4hero/config.json`
 (`{"workspace": "path/to/workspace.dsl"}`), else the single `.dsl` under the
@@ -164,6 +165,11 @@ Arc, Chromium, Vivaldi, Opera). `C4HERO_BROWSER=/path/to/binary` overrides
 discovery. With none found it exits 4 with instructions. Safari or Firefox
 alone are not enough. Without `--out` the file is `<viewKey>.<format>` next to
 the `.dsl` file. Export never modifies the workspace.
+
+For several views use one call, not a loop: `export --all` or
+`--views a,b,c` with `--out-dir <dir>` writes `<dir>/<viewKey>.<format>` for
+each in one browser session. `data.exported` lists the files, `data.failed`
+the views that failed; any failure exits 2 but the other files are written.
 
 ## Known limitations
 

@@ -176,8 +176,13 @@ c4hero deploy remove <ref> [--env <name>]
 
 ## Export
 
-`c4hero export --view <key> --format png|svg [--theme light|dark] [--out <path>] [--padding <fraction, default 0.05>]`
-Renders the view in a headless local Chromium-based browser (the OS default if Chromium-family, else the first installed one; `C4HERO_BROWSER` overrides). Does not modify the workspace and has no `--dry-run`. Data: `{ view, format, out, bytes, browser: { name, source } }`; default `out` is `<viewKey>.<format>` next to the `.dsl` file. `--out` must end in `.png` or `.svg` matching `--format`, stay inside the project root and contain no hidden (`.`-prefixed) or `..` segments (`USAGE` otherwise). Unknown view: `NOT_FOUND` listing view keys. No browser: exit 4.
+`c4hero export --view <key> --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--padding <fraction, default 0.05>]`
+`c4hero export --views <a,b,c> | --all --format png|svg [--theme light|dark] [--out-dir <dir>] [--padding <fraction>]`
+Renders views in a headless local Chromium-based browser (the OS default if Chromium-family, else the first installed one; `C4HERO_BROWSER` overrides). Does not modify the workspace and has no `--dry-run`. Give exactly one of `--view`, `--views` (comma-separated, repeatable, duplicates dropped, order kept) or `--all` (every key `c4hero views` lists). Unknown view: `NOT_FOUND` listing view keys, before anything is launched. No browser: exit 4.
+
+One view: data `{ view, format, out, bytes, browser: { name, source } }`; default `out` is `<viewKey>.<format>` next to the `.dsl` file, or in `--out-dir`. `--out` must end in `.png` or `.svg` matching `--format`, stay inside the project root and contain no hidden (`.`-prefixed) or `..` segments (`USAGE` otherwise).
+
+Several views: one browser launch and one page render every view, each to `<out-dir>/<viewKey>.<format>` (`--out-dir` defaults to the `.dsl` file's directory, is created if missing, and has the same root and hidden-segment rules; `--out` is `USAGE` here). Data `{ format, outDir, exported: [{ view, out, bytes }], failed: [{ view, reason }], browser }`. A view that fails (for example one with no elements) is listed in `failed` and the others still render. If any view failed the result is `ok: false` with `error.code: VALIDATION` (exit 2), `error.candidates` as `<view>: <reason>`, and `data` still listing the files written. The time budget is 60s per view.
 
 ## Utility
 

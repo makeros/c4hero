@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.6.0: export several views in one call.**
+  `c4hero export --all` or `--views a,b,c` with `--out-dir <dir>` writes
+  `<dir>/<viewKey>.<format>` for each view from one browser launch instead
+  of one per view, and `/c4hero:export` accepts `all` or several keys.
+  `data` lists every file written and every view that failed with its
+  reason; a failing view does not stop the others, and the call then exits
+  2 with the written files still reported. `--view` is unchanged.
 - **Claude Code plugin 0.5.0: deployment views from infrastructure files.**
   `model-from-codebase` and `/c4hero:sync-from-code` now turn
   docker-compose, Kustomize overlays, Helm values files, Terraform

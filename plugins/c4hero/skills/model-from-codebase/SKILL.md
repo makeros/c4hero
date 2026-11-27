@@ -145,7 +145,7 @@ Write the plan to a temporary JSON file outside the repo (or in the scratchpad),
 3. `<c4hero> link-doc <id> --path <repo-relative.md> --title "<title>"` for each confirmed doc.
 4. `<c4hero> check`. Fix errors; report warnings (missing descriptions, orphans) to the user.
 5. With deployment: `<c4hero> views` lists one `deployment` view per environment. Offer to
-   export them (`<c4hero> export --view <key> --format png`, or `/c4hero:export`).
+   export them in one call (`<c4hero> export --views <a,b> --format png`, or `/c4hero:export`).
 
 Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are listed in
 `data.rejected`):
