@@ -8,6 +8,20 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 The version is the one in `.claude-plugin/plugin.json`; Claude Code updates an
 installed copy when it changes.
 
+## [0.13.0] - 2026-11-27
+
+### Added
+
+- `/c4hero:docs [dir]` writes `docs/architecture/README.md` (or the given
+  directory) with one section per view: the exported diagram and a table of
+  the view's elements with technology, description, owner, status and links
+  to their documents. It links the page to the main software system with
+  `link-doc` and runs `check`. Running it again updates the page in place,
+  keeps text outside the generated block, and re-exports diagrams only when
+  the model changed, so an unchanged model leaves no diff.
+- `c4hero overview [--dir] [--format] [--theme]` generates that page. It works
+  on workspaces split with `!include`.
+
 ## [0.12.0] - 2026-11-27
 
 ### Added
