@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.7.1: how to see your diagrams.** The plugin README
+  has a "See your diagrams" section: open the `.dsl` file's folder at
+  app.c4hero.com with **Open collection** in a Chromium-family browser, where
+  the app reloads Claude's changes within a second, or run
+  `npm run dev -- --workspace <folder>` in a clone. The `c4hero-modeling`
+  skill now tells the user how to open the diagram after it creates or
+  changes a view.
 - **Claude Code plugin 0.7.0: `/c4hero:bootstrap`.** A starting point for
   a repository with no `.dsl` workspace. It confirms the product name and
   where the workspace file goes, proposes people, software systems,
