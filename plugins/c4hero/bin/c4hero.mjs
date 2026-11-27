@@ -4250,7 +4250,7 @@ function parseModelBody(p, model, groupRefIds, parentGroupId) {
 			if (kw === "properties") {
 				p.advance();
 				p.skipNewlines();
-				p.skipBraceBlock();
+				if (!consumeGroupSeparatorBlock(p)) p.skipBraceBlock();
 				continue;
 			}
 			p.advance();
@@ -4665,6 +4665,33 @@ function parseElementPropertyOnElement(p, element, keyword) {
 		p.skipNewlines();
 		p.skipBraceBlock();
 	}
+}
+/** The serializer writes `properties { "structurizr.groupSeparator" "/" }` in
+*  the model whenever groups are nested, and the separator it implies is the
+*  one c4hero always uses, so that block round-trips. Consumes it and returns
+*  true when the block at the cursor holds exactly that; otherwise leaves the
+*  cursor where it was and returns false, so other model properties are still
+*  reported as skipped. */
+function consumeGroupSeparatorBlock(p) {
+	if (!p.check("LBRACE")) return false;
+	const start = p.pos;
+	p.advance();
+	const values = [];
+	while (!p.check("RBRACE") && p.peekType() !== "EOF") {
+		const t = p.advance();
+		if (t.type === "NEWLINE") continue;
+		if (t.type !== "STRING" && t.type !== "IDENTIFIER") {
+			p.pos = start;
+			return false;
+		}
+		values.push(t.value);
+	}
+	if (!p.check("RBRACE") || values.length !== 2 || values[0] !== "structurizr.groupSeparator" || values[1] !== "/") {
+		p.pos = start;
+		return false;
+	}
+	p.advance();
+	return true;
 }
 /** Parse a `properties { "key" "value" ... }` block and attach known
 *  keys to the element. Recognizes `c4hero.location` for Person/SoftwareSystem. */
@@ -9267,6 +9294,370 @@ var dynamicCommands = [{
 		return handler(openForEdit(args, ctx), args, viewKey);
 	}
 }];
+// src/cli/commands/groups.ts
+var SEPARATOR = "/";
+function byId(ws) {
+	return new Map(ws.model.groups.map((g) => [g.id, g]));
+}
+function chainOf(groups, g) {
+	const chain = [g];
+	const seen = /* @__PURE__ */ new Set([g.id]);
+	let parentId = g.parentId;
+	while (parentId && !seen.has(parentId)) {
+		const parent = groups.get(parentId);
+		if (!parent) break;
+		chain.push(parent);
+		seen.add(parentId);
+		parentId = parent.parentId;
+	}
+	return chain;
+}
+function isWithin(groups, g, ancestor) {
+	return chainOf(groups, g).some((c) => c.id === ancestor.id);
+}
+/** `Outer/Inner`: the group's name preceded by the names of its enclosing groups. */
+function groupPath(ws, g) {
+	return chainOf(byId(ws), g).map((c) => c.name).reverse().join(SEPARATOR);
+}
+function levelOf(parents, elementId) {
+	if (!parents.has(elementId)) return void 0;
+	const parent = parents.get(elementId);
+	if (!parent) return {
+		key: "model",
+		label: "people and software systems"
+	};
+	if (parent.type === "softwareSystem") return {
+		key: `system:${parent.id}`,
+		scope: parent.id,
+		label: `containers of '${parent.id}'`
+	};
+	return {
+		key: `container:${parent.id}`,
+		scope: parent.id,
+		label: `components of '${parent.id}'`
+	};
+}
+/** The element a group lives in (system or container), or undefined for top-level and empty groups. */
+function scopeOf(ws, g) {
+	const parents = parentMap(ws);
+	for (const id of g.elementIds) {
+		const level = levelOf(parents, id);
+		if (level) return level.scope;
+	}
+}
+/** The shortest unambiguous way to address `g`: its path, or `<scope>:<path>`
+*  when another group shares the path and `g` lives inside an element. */
+function groupRef(ws, g) {
+	const path = groupPath(ws, g);
+	if (ws.model.groups.filter((o) => o.id !== g.id && groupPath(ws, o) === path).length === 0) return path;
+	const scope = scopeOf(ws, g);
+	return scope ? `${scope}:${path}` : path;
+}
+/** Resolves a group by plan ref, path, `<scope>:<path>` or unique name.
+*  Throws AMBIGUOUS or NOT_FOUND with group refs as candidates. */
+function resolveGroup(ws, ref, planRefs = {}) {
+	const groups = ws.model.groups;
+	if (Object.hasOwn(planRefs, ref)) {
+		const g = groups.find((x) => x.id === planRefs[ref]);
+		if (g) return g;
+	}
+	const pick = (matches, what) => {
+		if (matches.length === 1) return matches[0];
+		if (matches.length > 1) throw new CliFailure("AMBIGUOUS", `'${ref}' matches ${matches.length} groups by ${what}. Use the group's path, or <system or container id>:<path>.`, matches.map((g) => groupRef(ws, g)));
+	};
+	const samePath = groups.filter((g) => groupPath(ws, g) === ref);
+	const topLevel = samePath.filter((g) => scopeOf(ws, g) === void 0);
+	const byPath = pick(samePath.length > 1 && topLevel.length === 1 ? topLevel : samePath, "path");
+	if (byPath) return byPath;
+	const colon = ref.indexOf(":");
+	if (colon > 0) {
+		const scope = ref.slice(0, colon);
+		const path = ref.slice(colon + 1);
+		const scoped = pick(groups.filter((g) => groupPath(ws, g) === path && scopeOf(ws, g) === scope), "path");
+		if (scoped) return scoped;
+	}
+	const byName = pick(groups.filter((g) => g.name === ref), "name");
+	if (byName) return byName;
+	throw new CliFailure("NOT_FOUND", `No group '${ref}'.`, groups.slice(0, 5).map((g) => groupRef(ws, g)));
+}
+/** The innermost group `elementId` belongs to, or undefined when it is in none. */
+function innermostGroup(ws, elementId) {
+	const groups = byId(ws);
+	const holding = ws.model.groups.filter((g) => g.elementIds.includes(elementId));
+	return holding.find((g) => !holding.some((o) => o !== g && isWithin(groups, o, g))) ?? holding[0];
+}
+/** Puts `elementId` into `target` and every group enclosing it, and takes it
+*  out of every other group. Returns the paths of groups it left that are not
+*  on the new chain, for warnings. Mutates `groups`. */
+function place(ws, groups, elementId, target) {
+	const index = new Map(groups.map((g) => [g.id, g]));
+	const chain = new Set(target ? chainOf(index, target).map((g) => g.id) : []);
+	const left = [];
+	for (const g of groups) {
+		const has = g.elementIds.includes(elementId);
+		if (chain.has(g.id)) {
+			if (!has) g.elementIds = [...g.elementIds, elementId];
+		} else if (has) {
+			g.elementIds = g.elementIds.filter((id) => id !== elementId);
+			left.push(g.id);
+		}
+	}
+	return left.filter((id) => !left.some((o) => o !== id && isWithin(index, index.get(id), index.get(o)))).map((id) => groupPath(ws, ws.model.groups.find((g) => g.id === id)));
+}
+/** Writes the edited group list back through the store: names and members
+*  through `updateGroup`, the parent (which no store action sets) through a
+*  draft edit, as `setProperties` in elements.ts does for properties. */
+function commit(next) {
+	const store = useWorkspaceStore.getState();
+	const current = byId(store.workspace);
+	for (const g of next) {
+		const before = current.get(g.id);
+		if (!before) continue;
+		const patch = {};
+		if (before.name !== g.name) patch.name = g.name;
+		if (before.elementIds.join("\n") !== g.elementIds.join("\n")) patch.elementIds = g.elementIds;
+		if (Object.keys(patch).length > 0) store.updateGroup(g.id, patch);
+	}
+	const parents = new Map(next.map((g) => [g.id, g.parentId]));
+	if (next.every((g) => current.get(g.id)?.parentId === g.parentId)) return;
+	useWorkspaceStore.setState((s) => {
+		for (const g of s.workspace.model.groups) {
+			if (!parents.has(g.id)) continue;
+			const parentId = parents.get(g.id);
+			if (parentId) g.parentId = parentId;
+			else delete g.parentId;
+		}
+	});
+}
+function checkName(name) {
+	if (!name.trim()) throw new CliFailure("USAGE", "A group name cannot be empty");
+	if (name.includes(SEPARATOR)) throw new CliFailure("VALIDATION", `A group name cannot contain '${SEPARATOR}', which separates nested group names: '${name}'`);
+}
+/** Refuses an edit the DSL cannot carry. Every group on a touched group's
+*  chain must hold elements of one level, no two groups may share parent,
+*  name and level, and serializing then re-parsing must bring every touched
+*  group back with the same path and members. */
+function validate(session, touchedIds) {
+	const ws = session.workspace();
+	const groups = byId(ws);
+	const parents = parentMap(ws);
+	const touched = touchedIds.map((id) => groups.get(id)).filter((g) => g !== void 0);
+	const levelKey = (g) => (g.elementIds.length > 0 ? levelOf(parents, g.elementIds[0])?.key : "model") ?? "model";
+	const checked = /* @__PURE__ */ new Set();
+	for (const g of touched.flatMap((t) => chainOf(groups, t))) {
+		if (checked.has(g.id)) continue;
+		checked.add(g.id);
+		const levels = /* @__PURE__ */ new Map();
+		for (const id of g.elementIds) {
+			const level = levelOf(parents, id);
+			if (level && !levels.has(level.key)) levels.set(level.key, `${level.label} ('${id}')`);
+		}
+		if (levels.size > 1) throw new CliFailure("VALIDATION", `Group '${groupPath(ws, g)}' would mix ${[...levels.values()].join(" and ")}. A group holds people and software systems, or containers of one system, or components of one container; nested groups follow their parent.`);
+	}
+	for (const g of touched) if (ws.model.groups.find((o) => o.id !== g.id && o.name === g.name && o.parentId === g.parentId && levelKey(o) === levelKey(g))) throw new CliFailure("VALIDATION", `There is already a group '${groupPath(ws, g)}' at that level. Use another name.`);
+	let dsl;
+	try {
+		dsl = serializeDSL(ws);
+	} catch (err) {
+		if (err instanceof GroupSerializationError) throw new CliFailure("VALIDATION", err.message);
+		throw err;
+	}
+	const reparsed = parseDSL(dsl).workspace;
+	const signature = (w, g) => `${groupPath(w, g)}\n${[...g.elementIds].sort().join(",")}`;
+	const back = new Set(reparsed.model.groups.map((g) => signature(reparsed, g)));
+	for (const g of touched) if (!back.has(signature(ws, g))) throw new CliFailure("VALIDATION", `Group '${groupPath(ws, g)}' would not survive the round trip through the DSL with the same members. An empty group can only be top level or nested in a group of people and software systems.`);
+}
+function resolveMembers(session, refs) {
+	return [...new Set(refs.map((r) => resolveElement(session.workspace(), r).id))];
+}
+/** Adds a group and returns its id (valid for this session only). Shared by `group add` and `apply`. */
+function addGroup(session, input, warnings, planRefs = {}) {
+	checkName(input.name);
+	const members = resolveMembers(session, input.members ?? []);
+	const parent = input.parent === void 0 ? void 0 : resolveGroup(session.workspace(), input.parent, planRefs);
+	const id = session.actions().addGroup(input.name, []);
+	if (!id) throw new CliFailure("VALIDATION", `Could not add group '${input.name}'`);
+	const ws = session.workspace();
+	const next = structuredClone(ws.model.groups);
+	const created = next.find((g) => g.id === id);
+	if (parent) created.parentId = parent.id;
+	for (const m of members) for (const left of place(ws, next, m, created)) warnings.push(`'${m}' left group '${left}'`);
+	commit(next);
+	validate(session, [id]);
+	return id;
+}
+/** Renames a group, changes its members or its parent. Shared by `group update` and `apply`. */
+function updateGroup(session, ref, input, warnings, planRefs = {}) {
+	const ws = session.workspace();
+	const group = resolveGroup(ws, ref, planRefs);
+	const add = resolveMembers(session, input.addMembers ?? []);
+	const remove = resolveMembers(session, input.removeMembers ?? []);
+	const both = add.filter((id) => remove.includes(id));
+	if (both.length > 0) throw new CliFailure("USAGE", `Cannot both add and remove ${both.map((id) => `'${id}'`).join(", ")}`);
+	if (input.name === void 0 && add.length === 0 && remove.length === 0 && input.parent === void 0) throw new CliFailure("USAGE", "Nothing to update: give a name, members to add or remove, or a parent.");
+	const next = structuredClone(ws.model.groups);
+	const index = new Map(next.map((g) => [g.id, g]));
+	const target = index.get(group.id);
+	if (input.name !== void 0) {
+		checkName(input.name);
+		target.name = input.name;
+	}
+	if (input.parent !== void 0) {
+		const parent = input.parent === null ? void 0 : resolveGroup(ws, input.parent, planRefs);
+		if (parent && isWithin(index, index.get(parent.id), target)) throw new CliFailure("VALIDATION", `Group '${groupPath(ws, group)}' cannot be nested in itself or in a group nested in it ('${groupPath(ws, parent)}').`);
+		if (parent) target.parentId = parent.id;
+		else delete target.parentId;
+		for (const id of target.elementIds) {
+			const innermost = innermostGroup(ws, id);
+			place(ws, next, id, innermost ? index.get(innermost.id) : target);
+		}
+	}
+	for (const id of remove) {
+		if (!target.elementIds.includes(id)) {
+			warnings.push(`'${id}' is not in group '${groupPath(ws, group)}'`);
+			continue;
+		}
+		place(ws, next, id, target.parentId ? index.get(target.parentId) : void 0);
+	}
+	for (const id of add) {
+		const innermost = innermostGroup(ws, id);
+		if (innermost && isWithin(index, index.get(innermost.id), target)) continue;
+		for (const left of place(ws, next, id, target)) warnings.push(`'${id}' left group '${left}'`);
+	}
+	commit(next);
+	validate(session, [group.id]);
+	return group.id;
+}
+/** Removes a group. Its nested groups move up to its parent, and its members
+*  stay in the parent group (or become ungrouped). Elements are never removed.
+*  Shared by `group remove` and `apply`. Returns the removed group's path. */
+function deleteGroup(session, ref, planRefs = {}) {
+	const ws = session.workspace();
+	const group = resolveGroup(ws, ref, planRefs);
+	const path = groupPath(ws, group);
+	const children = ws.model.groups.filter((g) => g.parentId === group.id).map((g) => g.id);
+	session.actions().deleteGroup(group.id);
+	validate(session, children);
+	return path;
+}
+function describeGroup(ws, g) {
+	const parent = g.parentId ? ws.model.groups.find((p) => p.id === g.parentId) : void 0;
+	return {
+		ref: groupRef(ws, g),
+		path: groupPath(ws, g),
+		name: g.name,
+		parent: parent ? groupRef(ws, parent) : null,
+		scope: scopeOf(ws, g) ?? null,
+		members: g.elementIds
+	};
+}
+function finish$3(session, args, groups, warnings, data) {
+	const saved = session.save({ dryRun: boolFlag(args, "dry-run") });
+	return {
+		ok: true,
+		command: "group",
+		file: session.file,
+		changed: saved.changed ? { groups } : {},
+		data: {
+			...data,
+			...saved.diff !== void 0 ? { diff: saved.diff } : {}
+		},
+		warnings
+	};
+}
+function csv$3(value) {
+	return (value ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+}
+function requiredRef(args, sub) {
+	const ref = args.positionals[1];
+	if (!ref) throw new CliFailure("USAGE", `group ${sub} requires <group>`);
+	if (args.positionals.length > 2) throw new CliFailure("USAGE", `group ${sub} takes one group; quote names with spaces`);
+	return ref;
+}
+var groupCommands = [{
+	name: "group",
+	summary: "Add, rename, regroup, nest or remove a group of elements",
+	flags: {
+		booleans: MUTATING_BOOLEANS,
+		bySubcommand: {
+			add: { values: ["members", "parent"] },
+			update: { values: [
+				"name",
+				"add-member",
+				"remove-member",
+				"parent"
+			] },
+			remove: {}
+		}
+	},
+	usage: [
+		"group add <name> [--members <ref,ref,...>] [--parent <group>]",
+		"group update <group> [--name <name>] [--add-member <ref>]... [--remove-member <ref>]... [--parent <group>|'']",
+		"group remove <group>",
+		"(all: [--file <dsl>] [--dry-run] [--force])"
+	].join("\n"),
+	run(args, ctx) {
+		const sub = args.positionals[0];
+		const warnings = [];
+		if (sub === "add") {
+			const name = requiredRef(args, "add");
+			const parent = flag(args, "parent");
+			if (parent === "true" || parent === "") throw new CliFailure("USAGE", "--parent requires a group");
+			const session = openForEdit(args, ctx);
+			const id = addGroup(session, {
+				name,
+				members: csv$3(flag(args, "members")),
+				parent
+			}, warnings);
+			const g = session.workspace().model.groups.find((x) => x.id === id);
+			const described = describeGroup(session.workspace(), g);
+			return finish$3(session, args, [described.ref], warnings, described);
+		}
+		if (sub === "update") {
+			const ref = requiredRef(args, "update");
+			const name = flag(args, "name");
+			if (name === "true") throw new CliFailure("USAGE", "--name requires a value");
+			const rawParent = flag(args, "parent");
+			if (rawParent === "true") throw new CliFailure("USAGE", "--parent requires a group, or '' for top level");
+			const session = openForEdit(args, ctx);
+			const id = updateGroup(session, ref, {
+				name,
+				addMembers: flagAll(args, "add-member"),
+				removeMembers: flagAll(args, "remove-member"),
+				parent: rawParent === void 0 ? void 0 : rawParent === "" ? null : rawParent
+			}, warnings);
+			const g = session.workspace().model.groups.find((x) => x.id === id);
+			const described = describeGroup(session.workspace(), g);
+			return finish$3(session, args, [described.ref], warnings, described);
+		}
+		if (sub === "remove") {
+			const ref = requiredRef(args, "remove");
+			const session = openForEdit(args, ctx);
+			const path = deleteGroup(session, ref);
+			return finish$3(session, args, [path], warnings, { removed: path });
+		}
+		throw new CliFailure("USAGE", "group requires a subcommand: add, update or remove");
+	}
+}, {
+	name: "groups",
+	summary: "List groups with their members",
+	flags: {},
+	usage: "groups [--file <dsl>]",
+	run(args, ctx) {
+		const file = discoverWorkspace({
+			file: flag(args, "file"),
+			cwd: ctx.cwd
+		});
+		const ws = openSession(file, { force: true }).workspace();
+		return {
+			ok: true,
+			command: "groups",
+			file,
+			data: { groups: ws.model.groups.map((g) => describeGroup(ws, g)) },
+			warnings: []
+		};
+	}
+}];
 // src/cli/commands/views.ts
 var DIRECTIONS = [
 	"TB",
@@ -9791,6 +10182,32 @@ var PLAN_OPS = {
 		},
 		requires: [["node", "of"]]
 	},
+	addGroup: {
+		phase: "cli",
+		fields: {
+			ref: "string",
+			name: "string",
+			members: "strings",
+			parent: "string"
+		},
+		requires: [["name"]]
+	},
+	updateGroup: {
+		phase: "cli",
+		fields: {
+			group: "string",
+			name: "string",
+			addMembers: "strings",
+			removeMembers: "strings",
+			parent: "string"
+		},
+		requires: [["group"]]
+	},
+	deleteGroup: {
+		phase: "cli",
+		fields: { group: "string" },
+		requires: [["group"]]
+	},
 	setElementStyle: {
 		phase: "cli",
 		fields: {
@@ -9905,7 +10322,7 @@ function editActions(s, created, relationships) {
 }
 var str = (v) => typeof v === "string" ? v : void 0;
 /** Runs one CLI-phase op. `ref` maps plan refs to real ids and view keys. */
-function runCliOp(op, session, ref, refs, warnings, touched) {
+function runCliOp(op, session, ref, refs, groupRefs, warnings, touched) {
 	const findRelationship = () => {
 		const target = str(op.id) ?? `${ref(op.source)}->${ref(op.destination)}`;
 		return resolveRelationship(session.workspace(), target, str(op.match));
@@ -10013,6 +10430,30 @@ function runCliOp(op, session, ref, refs, warnings, touched) {
 			touched.elements.add(added.id);
 			return;
 		}
+		case "addGroup": {
+			const id = addGroup(session, {
+				name: str(op.name),
+				members: op.members?.map((m) => ref(m)),
+				parent: str(op.parent)
+			}, warnings, groupRefs);
+			if (typeof op.ref === "string") groupRefs[op.ref] = id;
+			touched.groups.add(id);
+			return;
+		}
+		case "updateGroup": {
+			const parent = str(op.parent);
+			const id = updateGroup(session, str(op.group), {
+				name: str(op.name),
+				addMembers: op.addMembers?.map((m) => ref(m)),
+				removeMembers: op.removeMembers?.map((m) => ref(m)),
+				parent: parent === void 0 ? void 0 : parent === "" ? null : parent
+			}, warnings, groupRefs);
+			touched.groups.add(id);
+			return;
+		}
+		case "deleteGroup":
+			touched.removedGroups.push(deleteGroup(session, str(op.group), groupRefs));
+			return;
 		case "setElementStyle": {
 			const style = { tag: str(op.tag) };
 			for (const name of [
@@ -10140,7 +10581,9 @@ var apply = {
 			elements: /* @__PURE__ */ new Set(),
 			relationships: /* @__PURE__ */ new Set(),
 			views: /* @__PURE__ */ new Set(),
-			styles: /* @__PURE__ */ new Set()
+			styles: /* @__PURE__ */ new Set(),
+			groups: /* @__PURE__ */ new Set(),
+			removedGroups: []
 		};
 		const elementCreates = [];
 		let relIndex = 0;
@@ -10202,13 +10645,14 @@ var apply = {
 		}
 		session.settleViewKeys();
 		const warnings = [];
+		const groupRefs = {};
 		const ref = (token) => typeof token === "string" ? refs[token] ?? token : void 0;
 		for (const entry of entries) {
 			if (entry.status !== "applied" || PLAN_OPS[entry.op.op].phase !== "cli") continue;
 			const snapshot = session.workspace();
 			const opWarnings = [];
 			try {
-				runCliOp(entry.op, session, ref, refs, opWarnings, touched);
+				runCliOp(entry.op, session, ref, refs, groupRefs, opWarnings, touched);
 				warnings.push(...opWarnings.map((w) => `index ${entry.index} (${entry.op.op}): ${w}`));
 			} catch (err) {
 				if (!(err instanceof CliFailure)) throw err;
@@ -10227,6 +10671,12 @@ var apply = {
 		const describeEntries = (list) => list.map((e) => `index ${e.index} (${e.op.op}): ${e.reason}`).join("; ");
 		if (skipped.length > 0) warnings.unshift(`Skipped ${skipped.length} operation(s): ${describeEntries(skipped)}`);
 		if (rejected.length > 0) warnings.unshift(`Rejected ${rejected.length} invalid operation(s): ${describeEntries(rejected)}`);
+		const finalGroups = new Map(final.model.groups.map((g) => [g.id, g]));
+		for (const [r, id] of Object.entries(groupRefs)) {
+			const g = finalGroups.get(id);
+			if (g) refs[r] = groupRef(final, g);
+		}
+		const changedGroups = [...[...touched.groups].flatMap((id) => finalGroups.has(id) ? [groupRef(final, finalGroups.get(id))] : []), ...touched.removedGroups.filter((p) => !final.model.groups.some((g) => groupPath(final, g) === p))];
 		const newViews = allViewsOf(final).map((v) => v.key).filter((k) => !beforeViews.has(k));
 		const views = [.../* @__PURE__ */ new Set([...newViews, ...touched.views])].filter((k) => allViewsOf(final).some((v) => v.key === k));
 		return {
@@ -10237,7 +10687,8 @@ var apply = {
 				elements: [...[...finalIds].filter((id) => !beforeIds.has(id)), ...touched.elements],
 				views,
 				...touched.relationships.size > 0 ? { relationships: [...touched.relationships] } : {},
-				...touched.styles.size > 0 ? { styles: [...touched.styles] } : {}
+				...touched.styles.size > 0 ? { styles: [...touched.styles] } : {},
+				...changedGroups.length > 0 ? { groups: [...new Set(changedGroups)] } : {}
 			} : {},
 			data: {
 				applied: listed("applied").length,
