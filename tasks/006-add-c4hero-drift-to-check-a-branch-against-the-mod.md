@@ -41,9 +41,9 @@ Out of scope: running it automatically in CI (follow-up task).
 
 ## Tasks
 
-- [ ] Write `plugins/c4hero/commands/drift.md` with the diff-scoped discovery rules
-- [ ] Reuse model-from-codebase's mapping to C4
-- [ ] Propose a plan and apply on approval
+- [x] Write `plugins/c4hero/commands/drift.md` with the diff-scoped discovery rules
+- [x] Reuse model-from-codebase's mapping to C4
+- [x] Propose a plan and apply on approval
 - [ ] Try it on a branch with a real architecture change
 
 ## Notes
