@@ -1,7 +1,7 @@
 ---
 title: "Validate and read workspaces that use !include"
 id: "004"
-status: in-progress
+status: completed
 priority: medium
 type: feature
 tags: ["plugin", "cli", "dsl"]
@@ -21,6 +21,7 @@ verify:
   - type: assert
     check: "The post-edit hook reports a broken reference in an included workspace instead of skipping validation"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Validate and read workspaces that use !include
