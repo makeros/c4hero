@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path, { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import os, { homedir, tmpdir } from "node:os";
 import { execFileSync, spawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { createServer } from "node:http";
@@ -42,7 +42,8 @@ var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
 	"help",
 	"response",
 	"overwrite",
-	"all"
+	"all",
+	"temp"
 ]);
 /** Splits argv into a subcommand, positionals and flags. Repeated flags accumulate in order. */
 function parseArgs(argv) {
@@ -10978,6 +10979,7 @@ var defaultDeps = {
 	openPage,
 	startServer: startStaticServer,
 	viewerDir: () => resolveViewerDir(),
+	tempDir: () => os.tmpdir(),
 	timeoutMs: HARD_TIMEOUT_MS
 };
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -11134,9 +11136,9 @@ function createExportCommand(deps) {
 				"out-dir",
 				"padding"
 			],
-			booleans: ["all"]
+			booleans: ["all", "temp"]
 		},
-		usage: "export (--view <key> | --views <a,b,c> | --all) --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--padding <fraction, default 0.05>] [--file <dsl>]",
+		usage: "export (--view <key> | --views <a,b,c> | --all) --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--temp] [--padding <fraction, default 0.05>] [--file <dsl>]",
 		async run(args, ctx) {
 			const mode = parseMode(args);
 			const format = flag(args, "format");
@@ -11149,6 +11151,8 @@ function createExportCommand(deps) {
 			const outFlag = flag(args, "out");
 			const outDirFlag = flag(args, "out-dir");
 			if (outFlag !== void 0 && outDirFlag !== void 0) throw new CliFailure("USAGE", "Use either --out (one file) or --out-dir (a directory), not both");
+			const temp = boolFlag(args, "temp");
+			if (temp && (outFlag !== void 0 || outDirFlag !== void 0)) throw new CliFailure("USAGE", "--temp picks its own directory; do not combine it with --out or --out-dir");
 			if (outFlag !== void 0 && mode.kind === "batch") throw new CliFailure("USAGE", "--out names a single file; use --out-dir <dir> with --views or --all");
 			const session = openSession(discoverWorkspace({
 				file: flag(args, "file"),
@@ -11164,8 +11168,8 @@ function createExportCommand(deps) {
 			}
 			if (keys.length === 0) throw new CliFailure("USAGE", "The workspace has no views to export.");
 			const root = projectRootFor(session.file);
-			const outDir = outDirFlag !== void 0 ? path.resolve(ctx.cwd, outDirFlag) : path.dirname(session.file);
-			if (outDirFlag !== void 0 || mode.kind === "batch") {
+			let outDir = outDirFlag !== void 0 ? path.resolve(ctx.cwd, outDirFlag) : path.dirname(session.file);
+			if (!temp && (outDirFlag !== void 0 || mode.kind === "batch")) {
 				const shown = outDirFlag ?? outDir;
 				if (!isInsideRoot(root, outDir) || !isInsideRootReal(root, outDir)) throw new CliFailure("USAGE", `--out-dir '${shown}' resolves outside the project root ${root}.`);
 				if (hasHiddenSegment(path.relative(root, outDir))) throw new CliFailure("USAGE", `--out-dir '${shown}' must not contain hidden ('.'-prefixed) path segments.`);
@@ -11176,9 +11180,9 @@ function createExportCommand(deps) {
 			if (mode.kind === "single") {
 				const out = outFlag ? path.resolve(ctx.cwd, outFlag) : path.join(outDir, `${mode.view}.${format}`);
 				const shown = outFlag ?? out;
-				if (!isInsideRoot(root, out) || !isInsideRootReal(root, out)) throw new CliFailure("USAGE", `--out '${shown}' resolves outside the project root ${root}.`);
+				if (!temp && (!isInsideRoot(root, out) || !isInsideRootReal(root, out))) throw new CliFailure("USAGE", `--out '${shown}' resolves outside the project root ${root}.`);
 				if (path.extname(out).toLowerCase() !== `.${format}`) throw new CliFailure("USAGE", `--out '${shown}' must end in .${format} to match --format ${format}.`);
-				if (hasHiddenSegment(path.relative(root, out))) throw new CliFailure("USAGE", `--out '${shown}' must not contain hidden ('.'-prefixed) path segments.`);
+				if (!temp && hasHiddenSegment(path.relative(root, out))) throw new CliFailure("USAGE", `--out '${shown}' must not contain hidden ('.'-prefixed) path segments.`);
 				targets.push({
 					view: mode.view,
 					out
@@ -11215,6 +11219,11 @@ function createExportCommand(deps) {
 				failed,
 				cancelled: false
 			};
+			const tempOut = temp ? mkdtempSync(path.join(deps.tempDir(), "c4hero-export-")) : void 0;
+			if (tempOut) {
+				outDir = tempOut;
+				for (const t of targets) t.out = path.join(tempOut, path.basename(t.out));
+			}
 			const server = targets.length > 0 ? await deps.startServer(viewerDir) : void 0;
 			try {
 				const candidate = server ? await runJob(deps, candidates, server.url, job) : void 0;
@@ -11273,6 +11282,10 @@ function createExportCommand(deps) {
 			} finally {
 				await Promise.allSettled(job.launched.map((b) => b.close()));
 				await server?.close();
+				if (tempOut && job.exported.length === 0) rmSync(tempOut, {
+					recursive: true,
+					force: true
+				});
 			}
 		}
 	};
