@@ -1,7 +1,7 @@
 ---
 title: "Review rendered views visually in /c4hero:review-model"
 id: "009"
-status: in-progress
+status: completed
 priority: medium
 type: improvement
 tags: ["plugin", "command", "export"]
@@ -16,6 +16,7 @@ verify:
     check: "On a crowded view, /c4hero:review-model reports a visual finding that refers to the exported PNG"
   - type: assert
     check: "With no Chromium-based browser, the review states the visual pass was skipped and completes"
+completed_at: 2026-11-27
 ---
 
 # Review rendered views visually in /c4hero:review-model
