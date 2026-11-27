@@ -6,7 +6,7 @@ allowed-tools: Bash(node *c4hero.mjs*), Read, Glob, Grep, Write
 
 Trace one scenario through the code and record it as a dynamic view drawn as a sequence diagram. Follow the `c4hero-modeling` skill for CLI usage.
 
-The CLI is `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs"`; below it is written `c4hero`.
+The CLI is `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs"`; below it is written `c4hero`. Start every Bash call with `node` and the full bundle path, one CLI command per call: a shell variable or a `;` chain does not match this command's allowed tools and is denied.
 
 Scenario: `$ARGUMENTS`, for example `checkout` or `password reset`. If it is empty, ask which scenario to trace. A trailing `export` (or `png`, `svg`) means export the view at the end.
 
@@ -50,7 +50,7 @@ Read the handler and the functions it calls in order, through service and reposi
 
 Order steps as the code runs. For calls the code makes concurrently (`Promise.all`, goroutines), keep the order they appear in the source and say they run in parallel. Stop when the scenario's work is done, when the trace leaves the codebase, or when the code goes beyond what the user asked for (mention what you left out).
 
-Map each step's ends to model elements by name, technology and the code's location. A step whose relationship already exists in the model (from `graph`) reuses it; follow the model's direction, so if the model has `worker -> broker "Consumes ..."`, the step is `worker -> broker`, not the reverse. A hop with no relationship gets a new one in the plan (verb phrase plus technology), and a hop to code with no element in the model is a proposed new element. Draw a reply as a response step only when the user wants replies drawn; it needs the relationship in the opposite direction (`to -> from`) to exist.
+Map each step's ends to model elements by name, technology and the code's location. A step whose relationship already exists in the model (from `graph`) reuses it; follow the model's direction, so if the model has `worker -> broker "Consumes ..."`, the step is `worker -> broker`, not the reverse. A hop with no relationship gets a new one in the plan (verb phrase plus technology), and a hop to code with no element in the model is a proposed new element. Draw a reply as a response step (`"response": true`) only when the user wants replies drawn. A reply from B back to A reuses the request's relationship `A -> B` and adds none; the CLI refuses it when `A -> B` does not exist, or when `B -> A` exists too (then the step is an ordinary forward call).
 
 For a large codebase, read targeted excerpts (Grep, then Read with offsets), not whole trees.
 
