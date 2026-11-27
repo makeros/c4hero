@@ -98,11 +98,42 @@ describe('Stop hook check-changed-dsl.mjs', () => {
       expect(runHook(stopPayload({ stop_hook_active: true }))).toMatchObject({ code: 0, stdout: '', stderr: '' })
     })
 
-    it('skips workspaces that use !include', () => {
-      write('arch/workspace.dsl', BROKEN.replace('workspace {', 'workspace {\n  !include other.dsl'))
-      const res = runHook(stopPayload())
-      expect(res.code).toBe(0)
-      expect(res.stderr).toContain('!include')
+    describe('with a workspace split by !include', () => {
+      const SPLIT = VALID.replace(/    u = person.*\n    s = softwareSystem.*\n/, '    !include model.dsl\n')
+      const MODEL = 'u = person "User" "A user"\ns = softwareSystem "Sys" "A system"\n'
+
+      beforeEach(() => {
+        write('arch/workspace.dsl', SPLIT)
+        write('arch/model.dsl', MODEL)
+        git('add', '.')
+        git('commit', '-qm', 'split')
+      })
+
+      it('validates it instead of skipping it, and exits 0 when it is clean', () => {
+        write('arch/workspace.dsl', SPLIT.replace('"Uses"', '"Reads from"'))
+        expect(runHook(stopPayload())).toMatchObject({ code: 0, stdout: '', stderr: '' })
+      })
+
+      it('reports a reference broken in the workspace file', () => {
+        write('arch/workspace.dsl', SPLIT.replace('u -> s', 'u -> missing'))
+        const res = runHook(stopPayload())
+        expect(res.code).toBe(2)
+        expect(res.stderr).toContain("line 4: Unresolved reference: 'missing'")
+        expect(res.stderr).not.toContain('skipped')
+      })
+
+      it('reports a reference broken in an included file once, against the workspace', () => {
+        write('arch/model.dsl', MODEL + 'u -> ghost "Calls"\n')
+        write('arch/workspace.dsl', SPLIT.replace('"Uses"', '"Reads from"'))
+        const res = runHook(stopPayload())
+        expect(res.code).toBe(2)
+        expect(res.stderr).toContain("model.dsl line 3: Unresolved reference: 'ghost'")
+        expect(res.stderr.match(/has 1 DSL error/g)).toHaveLength(1)
+        // git reports the symlink-resolved temp path (/private/var on macOS), so match the tail.
+        expect(res.stderr).toContain(`${path.join('arch', 'workspace.dsl')} has 1 DSL error`)
+        expect(res.stderr).toContain(`check --file "`)
+        expect(res.stderr).not.toContain(`${path.join('arch', 'model.dsl')} has`)
+      })
     })
 
     it('ignores deleted and renamed-away .dsl files', () => {

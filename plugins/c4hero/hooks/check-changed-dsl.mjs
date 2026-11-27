@@ -7,7 +7,9 @@
 //   exit 0 without checking; the hook blocks at most once per turn and cannot loop.
 // - Infrastructure failures (not a git repo, git or CLI crash, timeout, unreadable
 //   output) never block: exit 0.
-// - Workspaces using `!include` are skipped, as in validate-dsl.mjs.
+// - Workspaces using `!include` are checked with their includes resolved; a changed
+//   fragment is checked through the workspace that includes it, and a workspace
+//   reached through several changed files is reported once.
 // - Only files inside the git repository of the payload's `cwd` are considered.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -63,14 +65,6 @@ function changedDslFiles(cwd) {
   }
 }
 
-function usesInclude(filePath) {
-  try {
-    return /^\s*!include\b/m.test(readFileSync(filePath, 'utf8'))
-  } catch {
-    return false
-  }
-}
-
 function runCheck(filePath) {
   let stdout
   try {
@@ -98,28 +92,22 @@ const files = changedDslFiles(cwd)
 if (files.length === 0) process.exit(0)
 
 const reports = []
-const skipped = []
+const reported = new Set()
 for (const filePath of files) {
   if (Date.now() - started > BUDGET_MS) break
-  if (usesInclude(filePath)) {
-    skipped.push(filePath)
-    continue
-  }
   const result = runCheck(filePath)
   const errors = result && result.ok === false ? result.data?.errors : null
   if (!Array.isArray(errors) || errors.length === 0) continue
-  const lines = errors.map((e) => `  ${e.line ? `line ${e.line}: ` : ''}${e.message}`)
+  const checkedFile = typeof result.file === 'string' ? result.file : filePath
+  if (reported.has(checkedFile)) continue
+  reported.add(checkedFile)
+  const lines = errors.map((e) => `  ${e.file ? `${e.file} ` : ''}${e.line ? `line ${e.line}: ` : ''}${e.message}`)
   reports.push(
-    `c4hero: ${filePath} has ${errors.length} DSL error(s):\n${lines.join('\n')}\n` +
-      `Fix the DSL, or run for details: node "${cli}" check --file "${filePath}"\n`,
+    `c4hero: ${checkedFile} has ${errors.length} DSL error(s):\n${lines.join('\n')}\n` +
+      `Fix the DSL, or run for details: node "${cli}" check --file "${checkedFile}"\n`,
   )
 }
 
-if (skipped.length > 0) {
-  process.stderr.write(
-    `c4hero: validation skipped for ${skipped.join(', ')}: workspaces using !include are not validated.\n`,
-  )
-}
 if (reports.length === 0) process.exit(0)
 
 process.stderr.write(

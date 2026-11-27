@@ -3,10 +3,9 @@
 // Non-fast check is used so lossy findings (parser-tolerated garbage) can be surfaced
 // as a non-blocking stderr note; it measures ~40 ms on Big Bank, same as --fast.
 // Infrastructure failures (CLI crash, timeout, unreadable output) never block: exit 0.
-// Workspaces using `!include` are skipped: the CLI does not resolve includes, so
-// every reference into an included file would be a false "Unresolved reference".
-// Detection is a line-start regex (`^\s*!include\b`) on the edited file, not
-// string/comment-aware; a commented-out `!include` only skips validation (fail open).
+// Workspaces using `!include` are validated with their included files resolved;
+// an edited fragment (a file with no `workspace` block) is checked through the
+// workspace that includes it, and errors name the file they sit in.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -23,14 +22,6 @@ function readFilePath() {
 }
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'c4hero.mjs')
-
-function usesInclude(filePath) {
-  try {
-    return /^\s*!include\b/m.test(readFileSync(filePath, 'utf8'))
-  } catch {
-    return false
-  }
-}
 
 function runCheck(filePath) {
   let stdout
@@ -54,11 +45,6 @@ function runCheck(filePath) {
 const filePath = readFilePath()
 if (!filePath || !filePath.endsWith('.dsl')) process.exit(0)
 
-if (usesInclude(filePath)) {
-  process.stderr.write(`c4hero: validation skipped for ${filePath}: workspaces using !include are not validated.\n`)
-  process.exit(0)
-}
-
 const result = runCheck(filePath)
 const errors = result && result.ok === false ? result.data?.errors : null
 if (!Array.isArray(errors) || errors.length === 0) {
@@ -70,9 +56,10 @@ if (!Array.isArray(errors) || errors.length === 0) {
   process.exit(0)
 }
 
-const lines = errors.map((e) => `  ${e.line ? `line ${e.line}: ` : ''}${e.message}`)
+const checked = result.data?.fragment && typeof result.file === 'string' ? ` (checked through ${result.file})` : ''
+const lines = errors.map((e) => `  ${e.file ? `${e.file} ` : ''}${e.line ? `line ${e.line}: ` : ''}${e.message}`)
 process.stderr.write(
-  `c4hero: ${filePath} has ${errors.length} DSL error(s):\n${lines.join('\n')}\n` +
+  `c4hero: ${filePath}${checked} has ${errors.length} DSL error(s):\n${lines.join('\n')}\n` +
     `Fix the DSL, or run for details: node "${cli}" check --file "${filePath}"\n`,
 )
 process.exit(2)
