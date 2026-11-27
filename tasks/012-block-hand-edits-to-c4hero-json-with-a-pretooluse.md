@@ -1,0 +1,50 @@
+---
+title: "Block hand edits to .c4hero.json with a PreToolUse hook"
+id: "012"
+status: pending
+priority: high
+type: improvement
+tags: ["plugin", "hook"]
+created_at: "2026-11-27"
+effort: small
+touches: ["plugin/hooks"]
+context:
+  - "plugins/c4hero/hooks/hooks.json"
+  - "plugins/c4hero/hooks/validate-dsl.mjs"
+  - "plugins/c4hero/README.md"
+verify:
+  - type: assert
+    check: "An Edit tool call on a *.c4hero.json file is denied with a message naming `view update` and `apply`"
+  - type: assert
+    check: "Edits to .dsl and other files are not affected"
+  - type: assert
+    check: "plugins/c4hero/README.md describes the hook"
+---
+
+# Block hand edits to .c4hero.json with a PreToolUse hook
+
+## Context
+
+The skills say never to edit the `.c4hero.json` sidecar by hand, but nothing enforces it. A bad edit corrupts layout, locks or the sequence order of dynamic views.
+
+## Goal
+
+The plugin's hooks deny Edit, Write and MultiEdit on `*.c4hero.json` with a message that points to the CLI commands that change it (`view update`, `apply`), while the CLI and the app keep writing it.
+
+Out of scope: blocking writes made through Bash.
+
+## Evidence
+
+- Feeding the hook an Edit payload for `x.c4hero.json` returns a deny decision with the message; a `.dsl` edit passes through.
+- The plugin README's hook section describes the new hook.
+
+## Tasks
+
+- [ ] Add a PreToolUse hook script and register it in `hooks.json`
+- [ ] Return a deny decision with guidance
+- [ ] Test it with sample payloads
+- [ ] Document it in the plugin README
+
+## Notes
+
+- Source: c4hero plugin review, 2026-11-25.
