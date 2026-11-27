@@ -121,3 +121,74 @@ describe('check', () => {
     expect(elapsed).toBeLessThan(300)
   })
 })
+
+describe('check with !include', () => {
+  const fixtureDir = path.resolve(__dirname, '../__fixtures__/include')
+  const SPLIT = 'workspace {\n  model {\n    !include model\n    u -> s "Uses"\n  }\n}\n'
+
+  function writeSplit(parts: Record<string, string>) {
+    mkdirSync(path.join(dir, '.git'))
+    writeFileSync(file, SPLIT)
+    for (const [rel, text] of Object.entries(parts)) {
+      mkdirSync(path.dirname(path.join(dir, 'model', rel)), { recursive: true })
+      writeFileSync(path.join(dir, 'model', rel), text)
+    }
+  }
+
+  it('the two-file fixture checks clean', async () => {
+    const res = await run('check', '--file', path.join(fixtureDir, 'workspace.dsl'))
+    const data = res.data as CheckData
+    expect(data.errors).toEqual([])
+    expect(res.ok).toBe(true)
+    expect(data.info.map((i) => i.kind)).toEqual(['lossy-directive'])
+  })
+
+  it('reports an error in an included file with its file and line', async () => {
+    writeSplit({ 'people.dsl': 'u = person "User"\n', 'systems.dsl': 's = softwareSystem "Sys"\nu -> ghost "Calls"\n' })
+    const res = await run('check', '--file', file)
+    expect(res.ok).toBe(false)
+    expect(exitCodeFor(res)).toBe(2)
+    expect((res.data as CheckData).errors).toEqual([
+      { kind: 'parse', message: "Unresolved reference: 'ghost'", line: 2, file: path.join('model', 'systems.dsl') },
+    ])
+  })
+
+  it('reports a missing include as an include error on the workspace line', async () => {
+    mkdirSync(path.join(dir, '.git'))
+    writeFileSync(file, 'workspace {\n  model {\n    !include nope.dsl\n  }\n}\n')
+    const res = await run('check', '--file', file)
+    expect((res.data as CheckData).errors).toEqual([expect.objectContaining({ kind: 'include', line: 3 })])
+  })
+
+  it('warns about a remote include and still checks the rest', async () => {
+    mkdirSync(path.join(dir, '.git'))
+    writeFileSync(file, 'workspace {\n  !include https://example.com/x.dsl\n  model {\n    u = person "User"\n  }\n}\n')
+    const res = await run('check', '--file', file)
+    expect(res.ok).toBe(true)
+    expect((res.data as CheckData).warnings).toContainEqual(expect.objectContaining({ kind: 'include', line: 2 }))
+  })
+
+  it('checks a fragment through the workspace that includes it', async () => {
+    writeSplit({ 'people.dsl': 'u = person "User"\n', 'systems.dsl': 's = softwareSystem "Sys"\nu -> ghost "Calls"\n' })
+    const fragment = path.join(dir, 'model', 'systems.dsl')
+    const res = await run('check', '--file', fragment)
+    expect(res.file).toBe(file)
+    expect((res.data as CheckData & { fragment?: string }).fragment).toBe(fragment)
+    expect((res.data as CheckData).errors).toEqual([expect.objectContaining({ line: 2, file: path.join('model', 'systems.dsl') })])
+  })
+
+  it('names the other workspaces when a fragment is included by several', async () => {
+    writeSplit({ 'people.dsl': 'u = person "User"\ns = softwareSystem "Sys"\n' })
+    writeFileSync(path.join(dir, 'other.dsl'), SPLIT)
+    const res = await run('check', '--file', path.join(dir, 'model', 'people.dsl'))
+    expect(res.file).toBe(path.join(dir, 'other.dsl'))
+    expect((res.data as CheckData).warnings).toContainEqual(expect.objectContaining({ kind: 'include', message: expect.stringContaining(file) }))
+  })
+
+  it('warns that a fragment nothing includes was not checked', async () => {
+    writeFileSync(file, 'u = person "User"\nu -> ghost "x"\n')
+    const res = await run('check', '--file', file)
+    expect(res.file).toBe(file)
+    expect((res.data as CheckData).warnings).toContainEqual(expect.objectContaining({ kind: 'not-a-workspace' }))
+  })
+})

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { docsRootFor } from '@/lib/docPath'
 import { CliFailure } from './errors'
+import { expandIncludes, includeDirectives, isWorkspaceSource } from './includes'
 
 const SKIPPED_DIRS = (name: string): boolean => name === 'node_modules' || name.startsWith('dist') || name.startsWith('.')
 
@@ -25,6 +26,43 @@ function scanDsl(dir: string, out: string[]): void {
       out.push(full)
     }
   }
+}
+
+/** Every `.dsl` under `root`, sorted, skipping `node_modules`, `dist*` and dot-directories. */
+export function findDslFiles(root: string): string[] {
+  const out: string[] = []
+  scanDsl(root, out)
+  return out.sort()
+}
+
+/** The files `dsl` pulls in through `!include`, transitively (not `dsl` itself);
+ *  empty when it has no includes or cannot be read. */
+function includedBy(dsl: string, root: string): string[] {
+  let content: string
+  try {
+    content = readFileSync(dsl, 'utf8')
+  } catch {
+    return []
+  }
+  if (includeDirectives(content).length === 0) return []
+  return expandIncludes(dsl, root).files.slice(1)
+}
+
+/** The workspaces under the project root of `fragment` whose `!include`s
+ *  reach it, sorted. Empty when `fragment` is itself a workspace. */
+export function workspacesIncluding(fragment: string): string[] {
+  const abs = path.resolve(fragment)
+  if (isWorkspaceSource(readFileSync(abs, 'utf8'))) return []
+  const root = projectRootFor(abs)
+  return findDslFiles(root).filter((f) => {
+    if (f === abs) return false
+    try {
+      if (!isWorkspaceSource(readFileSync(f, 'utf8'))) return false
+    } catch {
+      return false
+    }
+    return includedBy(f, root).includes(abs)
+  })
 }
 
 function configuredWorkspace(root: string): string | null {

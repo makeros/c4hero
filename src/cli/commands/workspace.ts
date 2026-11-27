@@ -18,11 +18,12 @@ import {
   createMonolithTemplate,
 } from '@/lib/templates'
 import { boolFlag, flag } from '../args'
-import { CliFailure, ParseFailedError } from '../errors'
-import { discoverWorkspace, findRoot, projectRootFor } from '../discover'
+import { CliFailure, ParseFailedError, type ParseErrorDetail } from '../errors'
+import { discoverWorkspace, findRoot, projectRootFor, workspacesIncluding } from '../discover'
+import { isWorkspaceSource } from '../includes'
 import { describeFinding, findLossyConstructs } from '../lossyGuard'
 import type { CliResult } from '../output'
-import { openSession } from '../session'
+import { openSession, type Session } from '../session'
 import type { CommandModule } from './types'
 
 // ─── init ───────────────────────────────────────────────────────────
@@ -81,10 +82,16 @@ interface Finding {
   kind: string
   message: string
   line?: number
+  /** The file `line` is in, relative to the workspace file's directory, when
+   *  it is not the workspace file itself (a file it `!include`s). */
+  file?: string
   id?: string
 }
 
 interface CheckData {
+  /** Set when `--file` named a fragment: the fragment, while `file` is the
+   *  workspace that includes it, which is what was checked. */
+  fragment?: string
   errors: Finding[]
   warnings: Finding[]
   info: Finding[]
@@ -107,9 +114,8 @@ function checkResult(file: string, data: CheckData): CliResult {
   }
 }
 
-function parseFinding(text: string): Finding {
-  const m = /^line (\d+): (.*)$/s.exec(text)
-  return m ? { kind: 'parse', message: m[2], line: Number(m[1]) } : { kind: 'parse', message: text }
+function parseFinding(e: ParseErrorDetail): Finding {
+  return { kind: e.kind, message: e.message, ...(e.line > 0 ? { line: e.line } : {}), ...(e.file ? { file: e.file } : {}) }
 }
 
 function allElements(ws: Workspace) {
@@ -170,17 +176,41 @@ const check: CommandModule = {
   flags: { booleans: ['fast'] },
   usage: 'check [--fast] [--file <dsl>]',
   run(args, ctx) {
-    const file = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
+    const requested = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
     const fast = boolFlag(args, 'fast')
     const data: CheckData = { errors: [], warnings: [], info: [], health: null }
 
-    let ws: Workspace
+    // A fragment (no `workspace` block) is checked through the workspace that includes it.
+    let file = requested
+    const including = workspacesIncluding(requested)
+    if (including.length > 0) {
+      file = including[0]
+      data.fragment = requested
+      if (including.length > 1) {
+        data.warnings.push({
+          kind: 'include',
+          message: `${requested} is also included by ${including.slice(1).join(', ')}; only ${file} was checked`,
+        })
+      }
+    } else if (!isWorkspaceSource(readFileSync(requested, 'utf8'))) {
+      data.warnings.push({
+        kind: 'not-a-workspace',
+        message: `${requested} has no workspace block and no workspace under ${projectRootFor(requested)} includes it; nothing in it was checked`,
+      })
+    }
+
+    let session: Session
     try {
-      ws = openSession(file, { force: true, readOnly: true }).workspace()
+      session = openSession(file, { force: true, readOnly: true })
     } catch (err) {
       if (!(err instanceof ParseFailedError)) throw err
-      data.errors.push(...(err.candidates ?? []).map(parseFinding))
+      data.errors.push(...err.errors.map(parseFinding))
       return checkResult(file, data)
+    }
+    const ws = session.workspace()
+    for (const w of session.includes.warnings) {
+      const rel = w.file === file ? undefined : path.relative(path.dirname(file), w.file)
+      data.warnings.push({ kind: 'include', message: w.message, line: w.line, ...(rel ? { file: rel } : {}) })
     }
 
     for (const v of checkModelIntegrity(ws)) {
