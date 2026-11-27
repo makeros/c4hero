@@ -43,7 +43,7 @@ Out of scope: blocking writes made through Bash.
 - [x] Add a PreToolUse hook script and register it in `hooks.json`
 - [x] Return a deny decision with guidance
 - [x] Test it with sample payloads
-- [ ] Document it in the plugin README
+- [x] Document it in the plugin README
 
 ## Notes
 
