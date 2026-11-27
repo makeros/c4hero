@@ -37,9 +37,9 @@ Out of scope: files outside the git repository.
 
 ## Tasks
 
-- [ ] Write the Stop hook script (git status for modified .dsl, then check --fast)
-- [ ] Register it in `hooks.json`
-- [ ] Make sure it cannot loop (respect `stop_hook_active`)
+- [x] Write the Stop hook script (git status for modified .dsl, then check --fast)
+- [x] Register it in `hooks.json`
+- [x] Make sure it cannot loop (respect `stop_hook_active`)
 - [ ] Test with sample payloads and document it
 
 ## Notes
