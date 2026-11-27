@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { discoverWorkspace } from './discover'
+import { discoverWorkspace, workspacesIncluding } from './discover'
 import { CliFailure } from './errors'
 
 let root: string
@@ -83,5 +83,30 @@ describe('discoverWorkspace', () => {
     touch('a.dsl')
     touch('.c4hero/config.json', '{ nope')
     expect(failure(() => discoverWorkspace({ cwd: root })).code).toBe('USAGE')
+  })
+})
+
+describe('split workspaces', () => {
+  it('discovers the workspace, not the files it !includes', () => {
+    const ws = touch('arch/workspace.dsl', 'workspace {\n  model {\n    !include parts\n  }\n}\n')
+    touch('arch/parts/people.dsl', 'u = person "User"\n')
+    touch('arch/parts/nested/systems.dsl', 's = softwareSystem "Sys"\n')
+    expect(discoverWorkspace({ cwd: root })).toBe(ws)
+  })
+
+  it('still reports MULTIPLE_WORKSPACES for two independent workspaces', () => {
+    touch('a.dsl', 'workspace {\n  !include part.dsl\n}\n')
+    touch('part.dsl', 'u = person "User"\n')
+    touch('b.dsl')
+    expect(failure(() => discoverWorkspace({ cwd: root })).candidates).toEqual(['a.dsl', 'b.dsl'])
+  })
+
+  it('workspacesIncluding finds the workspaces that reach a fragment, transitively', () => {
+    const a = touch('a.dsl', 'workspace {\n  !include mid.dsl\n}\n')
+    touch('mid.dsl', '!include leaf.dsl\n')
+    const leaf = touch('leaf.dsl', 'u = person "User"\n')
+    touch('b.dsl')
+    expect(workspacesIncluding(leaf)).toEqual([a])
+    expect(workspacesIncluding(a)).toEqual([])
   })
 })

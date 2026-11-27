@@ -82,7 +82,8 @@ function configuredWorkspace(root: string): string | null {
 /** Resolves the `.dsl` a command operates on: `--file`, else the workspace
  *  pinned in `<root>/.c4hero/config.json`, else the only `.dsl` under the git
  *  root (or `cwd` outside a repository), skipping `node_modules`, `dist*` and
- *  dot-directories. Returns an absolute path. */
+ *  dot-directories and files another `.dsl` there `!include`s. Returns an
+ *  absolute path. */
 export function discoverWorkspace(opts: { file?: string; cwd: string }): string {
   const file = opts.file ?? configuredWorkspace(findRoot(opts.cwd))
   if (file !== null && file !== undefined) {
@@ -92,9 +93,12 @@ export function discoverWorkspace(opts: { file?: string; cwd: string }): string 
   }
 
   const root = findRoot(opts.cwd)
-  const matches: string[] = []
-  scanDsl(root, matches)
-  matches.sort()
+  let matches = findDslFiles(root)
+  if (matches.length > 1) {
+    // Files another candidate pulls in with `!include` are parts of it, not workspaces.
+    const included = new Set(matches.flatMap((m) => includedBy(m, root)))
+    matches = matches.filter((m) => !included.has(m))
+  }
   if (matches.length === 0) {
     throw new CliFailure('NOT_FOUND', `No .dsl file found under ${root}. Pass --file <path>.`)
   }
