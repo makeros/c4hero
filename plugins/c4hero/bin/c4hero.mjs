@@ -11328,6 +11328,9 @@ function summarize(el, parent) {
 		...parent ? { parent: parent.id } : {},
 		...el.description ? { description: el.description } : {},
 		...tech ? { technology: tech } : {},
+		...(el.type === "person" || el.type === "softwareSystem") && el.location === "External" ? { external: true } : {},
+		...el.status ? { status: el.status } : {},
+		...el.owner ? { owner: el.owner } : {},
 		tags: el.tags
 	};
 }
