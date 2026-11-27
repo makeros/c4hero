@@ -1,7 +1,7 @@
 ---
 title: "Add /c4hero:trace to build a sequence diagram from code"
 id: "007"
-status: in-progress
+status: completed
 priority: high
 type: feature
 tags: ["plugin", "command"]
@@ -19,6 +19,7 @@ verify:
     check: "After approval `c4hero views` lists the view with renderAs: sequence and a sequenceOrder"
   - type: assert
     check: "`c4hero export --view <key>` renders a sequence diagram with numbered messages"
+completed_at: 2026-11-27
 ---
 
 # Add /c4hero:trace to build a sequence diagram from code
