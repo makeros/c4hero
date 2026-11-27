@@ -1,7 +1,7 @@
 ---
 title: "Block hand edits to .c4hero.json with a PreToolUse hook"
 id: "012"
-status: pending
+status: in-progress
 priority: high
 type: improvement
 tags: ["plugin", "hook"]
@@ -48,3 +48,33 @@ Out of scope: blocking writes made through Bash.
 ## Notes
 
 - Source: c4hero plugin review, 2026-11-25.
+
+## Implementation Plan
+
+**Approach.** Add `plugins/c4hero/hooks/guard-sidecar.mjs`, a PreToolUse hook on
+`Edit|Write|MultiEdit` that reads `tool_input.file_path` and, for a path ending in
+`.c4hero.json`, prints a `hookSpecificOutput` JSON with `permissionDecision: "deny"` and a
+reason naming `view update --render-as/--sequence-order` and `apply --plan`. Any other path,
+or an unreadable payload, exits 0 with no output (fail open, as `validate-dsl.mjs` does). The
+CLI and the app write the file with `fs`, not through Claude's tools, so they are unaffected.
+Rejected: exit 2 with stderr — the JSON decision is the documented deny form and lets the
+reason reach Claude verbatim without being treated as a hook error.
+
+**Steps.**
+1. Hook script and registration — `plugins/c4hero/hooks/guard-sidecar.mjs`,
+   `plugins/c4hero/hooks/hooks.json` (new `PreToolUse` entry). Check: pipe sample payloads
+   into the script by hand.
+2. Test with sample payloads — `src/cli/guardSidecarHook.test.ts` (vitest, node
+   environment) spawns the script with Edit/Write/MultiEdit payloads for `x.c4hero.json`
+   (deny + message), a `.dsl` edit and a malformed payload (no output, exit 0). Check:
+   `npx vitest run src/cli/guardSidecarHook.test.ts`.
+3. Document it — `plugins/c4hero/README.md` hook bullet. Check: read the section.
+4. `npm run check`, `taskmd verify 012`.
+
+**Evidence mapping.**
+- Deny on `x.c4hero.json` Edit, pass-through on `.dsl` → steps 1–2 (test asserts both).
+- README hook section describes the new hook → step 3.
+
+**Risks.** The PreToolUse JSON output shape could differ from what this Claude Code version
+expects; the script follows the documented `hookSpecificOutput.permissionDecision` form. No
+bundle rebuild is needed: hooks are not bundled by `build:plugin`.
