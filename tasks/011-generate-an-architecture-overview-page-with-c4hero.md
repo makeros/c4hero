@@ -1,7 +1,7 @@
 ---
 title: "Generate an architecture overview page with /c4hero:docs"
 id: "011"
-status: in-progress
+status: completed
 priority: low
 type: feature
 tags: ["plugin", "command", "docs", "export"]
@@ -20,6 +20,7 @@ verify:
   - type: assert
     check: "A second run without model changes leaves the page and images unchanged"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Generate an architecture overview page with /c4hero:docs
