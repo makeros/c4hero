@@ -41,8 +41,8 @@ Out of scope: a new command that launches the app.
 ## Tasks
 
 - [x] Write the README section
-- [ ] Add one line to the modeling skill
-- [ ] Check the root README's 'Use with Claude Code' links to it
+- [x] Add one line to the modeling skill
+- [x] Check the root README's 'Use with Claude Code' links to it
 
 ## Notes
 

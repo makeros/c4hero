@@ -43,6 +43,11 @@ unknown flags are rejected. Full flags and shapes: [cli-reference.md](./referenc
    files) and fix those that matter.
 4. **Export** (only if asked). `c4hero export --view <key> --format png|svg`,
    or `--all` / `--views a,b,c` with `--out-dir <dir>` for several.
+5. **Point the user to the diagram** after you create or change a view, in one
+   line: open the `.dsl` file's folder at app.c4hero.com with **Open
+   collection** in Chrome or Edge (it reloads changes on its own), or run
+   `npm run dev -- --workspace <folder>` in a c4hero clone. Details are in the
+   plugin README's "See your diagrams".
 
 The CLI finds the workspace itself: `--file`, else `.c4hero/config.json`
 (`{"workspace": "path/to/workspace.dsl"}`), else the single `.dsl` under the

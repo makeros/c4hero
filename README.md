@@ -61,7 +61,7 @@ The c4hero plugin lets Claude Code model your architecture through a CLI built o
 /plugin install c4hero@c4hero
 ```
 
-Requires Node.js 22+. Export also needs a Chromium-family browser. See [`plugins/c4hero/README.md`](plugins/c4hero/README.md) for the CLI and details.
+Requires Node.js 22+. Export also needs a Chromium-family browser. To see the diagrams Claude edits, open the `.dsl` file's folder in the app; [See your diagrams](plugins/c4hero/README.md#see-your-diagrams) covers app.c4hero.com and running it locally. See [`plugins/c4hero/README.md`](plugins/c4hero/README.md) for the CLI and details.
 
 ## Browser support
 
