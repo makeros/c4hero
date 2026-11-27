@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import { createExportCommand, type ExportDeps } from './export'
 let dir: string
 let file: string
 let viewer: string
+let tmpBase: string
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
 const cand = (name: string, warning?: string): BrowserCandidate => ({ name, path: `/bin/${name}`, source: 'default', ...(warning ? { warning } : {}) })
 
@@ -26,8 +27,12 @@ beforeEach(() => {
   viewer = path.join(dir, 'viewer')
   mkdirSync(viewer)
   writeFileSync(path.join(viewer, 'index.html'), '<!doctype html>')
+  tmpBase = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'c4hero-export-tmpbase-')))
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+  rmSync(tmpBase, { recursive: true, force: true })
+})
 
 interface Fakes {
   deps: ExportDeps
@@ -73,6 +78,7 @@ function fakes(
     }),
     startServer: vi.fn(async () => ({ url: 'http://127.0.0.1:1/', close: async () => void (serverClosed = true) })),
     viewerDir: () => viewer,
+    tempDir: () => tmpBase,
     timeoutMs: 5000,
   }
   // page-fails: wrap launch so the matching candidate's page fails to open
@@ -174,6 +180,33 @@ describe('export command', () => {
     expect(f.launches).toEqual([])
   })
 
+  it('--temp writes <view>.<fmt> into a new c4hero-export-* directory outside the project', async () => {
+    const f = fakes([cand('Chrome')])
+    const result = await run(f.deps, '--view', viewKey, '--format', 'png', '--temp')
+    const out = (result.data as { out: string }).out
+    expect(path.basename(out)).toBe(`${viewKey}.png`)
+    expect(path.dirname(path.dirname(out))).toBe(tmpBase)
+    expect(path.basename(path.dirname(out))).toMatch(/^c4hero-export-/)
+    expect(readFileSync(out)).toEqual(PNG)
+    expect(existsSync(path.join(dir, `${viewKey}.png`))).toBe(false)
+    const again = await run(f.deps, '--view', viewKey, '--format', 'png', '--temp')
+    expect(path.dirname((again.data as { out: string }).out)).not.toBe(path.dirname(out))
+  })
+
+  it('rejects --temp together with --out', async () => {
+    const f = fakes([cand('Chrome')])
+    const err = await run(f.deps, '--view', viewKey, '--format', 'png', '--temp', '--out', 'x.png').catch((e) => e)
+    expect(err.code).toBe('USAGE')
+    expect(f.launches).toEqual([])
+  })
+
+  it('--temp creates no directory when the export fails', async () => {
+    const f = fakes([])
+    const err = await run(f.deps, '--view', viewKey, '--format', 'png', '--temp').catch((e) => e)
+    expect(err.code).toBe('EXPORT_ENV')
+    expect(readdirSync(tmpBase)).toEqual([])
+  })
+
   it('falls back to the next candidate when launching or the page fails', async () => {
     const f = fakes([cand('A'), cand('B'), cand('C')], { A: 'launch-fails', B: 'page-fails' })
     const result = await run(f.deps, '--view', viewKey, '--format', 'png')
@@ -235,6 +268,26 @@ describe('export command, several views', () => {
     expect(f.exported).toEqual(allKeys)
     expect(f.closed).toEqual(['Chrome'])
     expect(f.serverClosed()).toBe(true)
+  })
+
+  it('--all --temp writes every view into one new c4hero-export-* directory outside the project', async () => {
+    const f = fakes([cand('Chrome')])
+    const result = await run(f.deps, '--all', '--format', 'png', '--temp')
+    const data = result.data as { outDir: string; exported: { view: string; out: string }[] }
+    expect(result.ok).toBe(true)
+    expect(path.dirname(data.outDir)).toBe(tmpBase)
+    expect(path.basename(data.outDir)).toMatch(/^c4hero-export-/)
+    expect(data.exported.map((e) => e.out)).toEqual(allKeys.map((k) => path.join(data.outDir, `${k}.png`)))
+    for (const key of allKeys) expect(readFileSync(path.join(data.outDir, `${key}.png`))).toEqual(PNG)
+    for (const key of allKeys) expect(existsSync(path.join(dir, `${key}.png`))).toBe(false)
+    expect(f.launches).toEqual(['Chrome'])
+  })
+
+  it('rejects --temp together with --out-dir', async () => {
+    const f = fakes([cand('Chrome')])
+    const err = await run(f.deps, '--all', '--format', 'png', '--temp', '--out-dir', 'out').catch((e) => e)
+    expect(err.code).toBe('USAGE')
+    expect(f.launches).toEqual([])
   })
 
   it('--views renders the listed keys in order, once each, next to the .dsl by default', async () => {

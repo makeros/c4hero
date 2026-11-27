@@ -39,7 +39,7 @@ One JSON object on stdout: `{ ok, command, file?, changed?, data?, warnings[], e
 - Global flags: `--pretty`, `--file <dsl>`, `--help`.
 - Workspace discovery: `--file`, else `.c4hero/config.json` `{"workspace": "..."}`, else the single `.dsl` under the git root (skips `node_modules`, `dist*`, dot-dirs). Several found: `MULTIPLE_WORKSPACES`.
 - Unknown flags are rejected with `USAGE`: the message names them and `candidates` lists every flag the command accepts (`c4hero help <command>` lists them too). A typo such as `--descripton` never silently does nothing.
-- Boolean flags (`--dry-run`, `--force`, `--external`, `--create`, `--fast`, `--overwrite`, `--response`) are on when present and off for `--flag=false`.
+- Boolean flags (`--dry-run`, `--force`, `--external`, `--create`, `--fast`, `--overwrite`, `--response`, `--all`, `--temp`) are on when present and off for `--flag=false`.
 - Every mutating command takes `--dry-run` (no write; unified diff in `data.diff`) and `--force` (accept `LOSSY_FILE`). Writes are atomic (temp file plus rename); the sidecar is written next to the `.dsl` as `<name>.c4hero.json` only when it has data.
 - Read commands (`list`, `show`, `views`, `graph`, `check`) never fail with `LOSSY_FILE`. A file with parse errors makes `list`/`show`/etc. exit 2 `PARSE_FAILED`; `check` reports the errors instead.
 - Relationship refs: `'src->dst'` (quote it) or a `rel-N` id (unstable, avoid). Parallel edges: `--match "<description>"`.
@@ -176,13 +176,15 @@ c4hero deploy remove <ref> [--env <name>]
 
 ## Export
 
-`c4hero export --view <key> --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--padding <fraction, default 0.05>]`
-`c4hero export --views <a,b,c> | --all --format png|svg [--theme light|dark] [--out-dir <dir>] [--padding <fraction>]`
+`c4hero export --view <key> --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir> | --temp] [--padding <fraction, default 0.05>]`
+`c4hero export --views <a,b,c> | --all --format png|svg [--theme light|dark] [--out-dir <dir> | --temp] [--padding <fraction>]`
 Renders views in a headless local Chromium-based browser (the OS default if Chromium-family, else the first installed one; `C4HERO_BROWSER` overrides). Does not modify the workspace and has no `--dry-run`. Give exactly one of `--view`, `--views` (comma-separated, repeatable, duplicates dropped, order kept) or `--all` (every key `c4hero views` lists). Unknown view: `NOT_FOUND` listing view keys, before anything is launched. No browser: exit 4.
 
 One view: data `{ view, format, out, bytes, browser: { name, source } }`; default `out` is `<viewKey>.<format>` next to the `.dsl` file, or in `--out-dir`. `--out` must end in `.png` or `.svg` matching `--format`, stay inside the project root and contain no hidden (`.`-prefixed) or `..` segments (`USAGE` otherwise).
 
 Several views: one browser launch and one page render every view, each to `<out-dir>/<viewKey>.<format>` (`--out-dir` defaults to the `.dsl` file's directory, is created if missing, and has the same root and hidden-segment rules; `--out` is `USAGE` here). Data `{ format, outDir, exported: [{ view, out, bytes }], failed: [{ view, reason }], browser }`. A view that fails (for example one with no elements) is listed in `failed` and the others still render. If any view failed the result is `ok: false` with `error.code: VALIDATION` (exit 2), `error.candidates` as `<view>: <reason>`, and `data` still listing the files written. The time budget is 60s per view.
+
+`--temp` (one view or several) writes to a new `c4hero-export-*` directory under the OS temp directory instead, so nothing lands in the repository; `out` and `outDir` give its path. The directory is created after every check passes and removed again if no view was written. It cannot be combined with `--out` or `--out-dir` (`USAGE`).
 
 ## Utility
 

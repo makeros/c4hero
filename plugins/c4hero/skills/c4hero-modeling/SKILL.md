@@ -164,7 +164,7 @@ never refuse (findings appear as `info`).
 
 ## Export
 
-`export --view <key> --format png|svg [--theme light|dark] [--out <path>]`
+`export --view <key> --format png|svg [--theme light|dark] [--out <path>] [--temp]`
 renders the real app in a local Chromium-based browser (Chrome, Edge, Brave,
 Arc, Chromium, Vivaldi, Opera). `C4HERO_BROWSER=/path/to/binary` overrides
 discovery. With none found it exits 4 with instructions. Safari or Firefox

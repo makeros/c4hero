@@ -1,5 +1,6 @@
 /// <reference types="node" />
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { hasHiddenSegment, isInsideRoot, isInsideRootReal } from '@/lib/docPath'
 import { sidecarName } from '@/lib/sidecarName'
@@ -25,6 +26,8 @@ export interface ExportDeps {
   openPage(cdp: LaunchedBrowser['cdp'], url: string, opts: { injectScript: string; timeoutMs: number }): Promise<Page>
   startServer(dir: string): Promise<StaticServer>
   viewerDir(): string
+  /** Base directory for `--temp` output; a fresh `c4hero-export-*` directory is created inside it. */
+  tempDir(): string
   /** Hard time budget per view. */
   timeoutMs: number
 }
@@ -35,6 +38,7 @@ const defaultDeps: ExportDeps = {
   openPage,
   startServer: startStaticServer,
   viewerDir: () => resolveViewerDir(),
+  tempDir: () => os.tmpdir(),
   timeoutMs: HARD_TIMEOUT_MS,
 }
 
@@ -203,9 +207,9 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
   return {
     name: 'export',
     summary: 'Render one or several views to PNG or SVG files using a local Chromium-based browser',
-    flags: { values: ['view', 'views', 'format', 'theme', 'out', 'out-dir', 'padding'], booleans: ['all'] },
+    flags: { values: ['view', 'views', 'format', 'theme', 'out', 'out-dir', 'padding'], booleans: ['all', 'temp'] },
     usage:
-      'export (--view <key> | --views <a,b,c> | --all) --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--padding <fraction, default 0.05>] [--file <dsl>]',
+      'export (--view <key> | --views <a,b,c> | --all) --format png|svg [--theme light|dark] [--out <path> | --out-dir <dir>] [--temp] [--padding <fraction, default 0.05>] [--file <dsl>]',
     async run(args: ParsedArgs, ctx: CommandContext): Promise<CliResult> {
       const mode = parseMode(args)
       const format = flag(args, 'format')
@@ -221,6 +225,10 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
       const outDirFlag = flag(args, 'out-dir')
       if (outFlag !== undefined && outDirFlag !== undefined) {
         throw new CliFailure('USAGE', 'Use either --out (one file) or --out-dir (a directory), not both')
+      }
+      const temp = boolFlag(args, 'temp')
+      if (temp && (outFlag !== undefined || outDirFlag !== undefined)) {
+        throw new CliFailure('USAGE', '--temp picks its own directory; do not combine it with --out or --out-dir')
       }
       if (outFlag !== undefined && mode.kind === 'batch') {
         throw new CliFailure('USAGE', '--out names a single file; use --out-dir <dir> with --views or --all')
@@ -239,8 +247,9 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
       if (keys.length === 0) throw new CliFailure('USAGE', 'The workspace has no views to export.')
 
       const root = projectRootFor(session.file)
-      const outDir = outDirFlag !== undefined ? path.resolve(ctx.cwd, outDirFlag) : path.dirname(session.file)
-      if (outDirFlag !== undefined || mode.kind === 'batch') {
+      // With --temp, outDir is a placeholder until the render starts; the directory is the CLI's own, outside the project.
+      let outDir = outDirFlag !== undefined ? path.resolve(ctx.cwd, outDirFlag) : path.dirname(session.file)
+      if (!temp && (outDirFlag !== undefined || mode.kind === 'batch')) {
         const shown = outDirFlag ?? outDir
         if (!isInsideRoot(root, outDir) || !isInsideRootReal(root, outDir)) {
           throw new CliFailure('USAGE', `--out-dir '${shown}' resolves outside the project root ${root}.`)
@@ -258,13 +267,13 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
       if (mode.kind === 'single') {
         const out = outFlag ? path.resolve(ctx.cwd, outFlag) : path.join(outDir, `${mode.view}.${format}`)
         const shown = outFlag ?? out
-        if (!isInsideRoot(root, out) || !isInsideRootReal(root, out)) {
+        if (!temp && (!isInsideRoot(root, out) || !isInsideRootReal(root, out))) {
           throw new CliFailure('USAGE', `--out '${shown}' resolves outside the project root ${root}.`)
         }
         if (path.extname(out).toLowerCase() !== `.${format}`) {
           throw new CliFailure('USAGE', `--out '${shown}' must end in .${format} to match --format ${format}.`)
         }
-        if (hasHiddenSegment(path.relative(root, out))) {
+        if (!temp && hasHiddenSegment(path.relative(root, out))) {
           throw new CliFailure('USAGE', `--out '${shown}' must not contain hidden ('.'-prefixed) path segments.`)
         }
         targets.push({ view: mode.view, out })
@@ -301,6 +310,13 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
         exported: [],
         failed,
         cancelled: false,
+      }
+
+      // --temp: create the directory only now, after every check, and remove it below if nothing was written.
+      const tempOut = temp ? mkdtempSync(path.join(deps.tempDir(), 'c4hero-export-')) : undefined
+      if (tempOut) {
+        outDir = tempOut
+        for (const t of targets) t.out = path.join(tempOut, path.basename(t.out))
       }
 
       const server = targets.length > 0 ? await deps.startServer(viewerDir) : undefined
@@ -342,6 +358,7 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
       } finally {
         await Promise.allSettled(job.launched.map((b) => b.close()))
         await server?.close()
+        if (tempOut && job.exported.length === 0) rmSync(tempOut, { recursive: true, force: true })
       }
     },
   }
