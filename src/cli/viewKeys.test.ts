@@ -64,9 +64,8 @@ describe('readable keys for auto-created views', () => {
     )
     const res = await run('apply', '--plan', plan)
     expect(res.changed?.views?.sort()).toEqual(['landscape', 'shop-context'])
-    const renamed = (res.data as { renamedViews: Record<string, string> }).renamedViews
-    expect(Object.keys(renamed).every((k) => NANOID.test(k))).toBe(true)
-    expect(Object.values(renamed).sort()).toEqual(['landscape', 'shop-context'])
+    // addView runs through `view add`, so the key is readable from the start: nothing to rename.
+    expect((res.data as { renamedViews?: Record<string, string> }).renamedViews).toBeUndefined()
     expect(keys().some((k) => NANOID.test(k))).toBe(false)
   })
 

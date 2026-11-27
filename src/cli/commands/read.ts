@@ -134,6 +134,8 @@ const views: CommandModule = {
         relationships: v.relationships.length,
         autoLayout: v.autoLayout?.direction ?? null,
         locked: v.locked === true,
+        renderAs: v.type === 'dynamic' ? (v.renderAs ?? 'diagram') : null,
+        sequenceOrder: v.type === 'dynamic' && v.sequenceOrder?.length ? v.sequenceOrder : null,
       })),
     })
   },

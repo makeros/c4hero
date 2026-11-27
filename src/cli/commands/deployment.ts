@@ -50,8 +50,7 @@ function resolveNode(ws: Workspace, ref: string, envName?: string): { env: Deplo
 
 /** Gives a freshly created element a readable identifier. The store holds
  *  frozen state, so the rename runs inside an immer draft. */
-function assignIdentifier(session: Session, oldId: string, args: ParsedArgs, name: string): string {
-  const explicit = flag(args, 'id')
+function assignIdentifier(session: Session, oldId: string, explicit: string | undefined, name: string): string {
   if (explicit !== undefined) requireFreeId(session.workspace(), explicit, oldId)
   const taken = takenIds(session.workspace())
   taken.delete(oldId)
@@ -79,56 +78,123 @@ function finish(session: Session, args: ParsedArgs, command: string, elements: s
   }
 }
 
-function envAdd(session: Session, args: ParsedArgs): CliResult {
-  const name = args.positionals[2] ?? flag(args, 'name')
-  if (!name) throw new CliFailure('USAGE', 'deploy env add needs an environment name')
+/** Adds a deployment environment and returns its name. Shared by `deploy env add` and `apply`. */
+export function addEnvironment(session: Session, name: string): string {
   if (!session.actions().addDeploymentEnvironment(name)) throw new CliFailure('VALIDATION', `Could not add environment '${name}'.`)
-  return finish(session, args, 'deploy', [], { environment: name.trim() })
+  return name.trim()
 }
 
-function nodeAdd(session: Session, args: ParsedArgs): CliResult {
-  const ws = session.workspace()
-  const env = requireEnv(ws, required(args, 'env'))
-  const name = required(args, 'name')
-  const parentRef = flag(args, 'parent')
-  const parent = parentRef === undefined ? undefined : resolveNode(ws, parentRef, env.name).node
-  const instances = flag(args, 'instances')
+export interface AddNodeInput {
+  environment: string
+  name: string
+  /** Parent deployment node, by id or unique name; top level when absent. */
+  parent?: string
+  technology?: string
+  instances?: string
+  id?: string
+}
 
+/** Adds a deployment node and returns its id. Shared by `deploy node add` and `apply`. */
+export function addNode(session: Session, input: AddNodeInput): { id: string; environment: string; parent?: string } {
+  const ws = session.workspace()
+  const env = requireEnv(ws, input.environment)
+  const parent = input.parent === undefined ? undefined : resolveNode(ws, input.parent, env.name).node
   const rawId = session.actions().addDeploymentNode(env.name, parent?.id ?? null)
-  if (!rawId) throw new CliFailure('VALIDATION', `Could not add node '${name}' to '${env.name}'.`)
-  session.actions().updateDeploymentElement(env.name, rawId, { name, technology: flag(args, 'technology') })
-  if (instances !== undefined) {
+  if (!rawId) throw new CliFailure('VALIDATION', `Could not add node '${input.name}' to '${env.name}'.`)
+  session.actions().updateDeploymentElement(env.name, rawId, { name: input.name, technology: input.technology })
+  if (input.instances !== undefined) {
+    const instances = input.instances
     useWorkspaceStore.setState((s) => {
       const draftEnv = environments(s.workspace!).find((e) => e.name === env.name)!
       nodesOf(draftEnv).find((n) => n.id === rawId)!.instances = instances
     })
   }
-  const id = assignIdentifier(session, rawId, args, name)
-  return finish(session, args, 'deploy', [id], { id, name, environment: env.name, ...(parent ? { parent: parent.id } : {}) })
+  const id = assignIdentifier(session, rawId, input.id, input.name)
+  return { id, environment: env.name, ...(parent ? { parent: parent.id } : {}) }
 }
 
-function instanceAdd(session: Session, args: ParsedArgs): CliResult {
+export interface AddInstanceInput {
+  /** Deployment node, by id or unique name. */
+  node: string
+  /** The container or software system the instance runs. */
+  of: string
+  environment?: string
+  id?: string
+}
+
+/** Adds a container or software-system instance to a node and returns its id.
+ *  Shared by `deploy instance add` and `apply`. */
+export function addInstance(session: Session, input: AddInstanceInput): { id: string; of: string; node: string; environment: string } {
   const ws = session.workspace()
-  const { env, node } = resolveNode(ws, required(args, 'node'), flag(args, 'env'))
-  const target = resolveElement(ws, required(args, 'of'))
+  const { env, node } = resolveNode(ws, input.node, input.environment)
+  const target = resolveElement(ws, input.of)
   let rawId: string
   if (target.type === 'container') rawId = session.actions().addContainerInstance(env.name, node.id, target.id)
   else if (target.type === 'softwareSystem') rawId = session.actions().addSoftwareSystemInstance(env.name, node.id, target.id)
-  else throw new CliFailure('USAGE', `--of must be a container or software system, '${target.id}' is a ${target.type}.`)
+  else throw new CliFailure('USAGE', `An instance must be of a container or software system; '${target.id}' is a ${target.type}.`)
   if (!rawId) throw new CliFailure('VALIDATION', `Could not add an instance of '${target.id}' to '${node.id}'.`)
-  const id = assignIdentifier(session, rawId, args, `${target.name} instance`)
-  return finish(session, args, 'deploy', [id], { id, of: target.id, node: node.id, environment: env.name })
+  const id = assignIdentifier(session, rawId, input.id, `${target.name} instance`)
+  return { id, of: target.id, node: node.id, environment: env.name }
+}
+
+export interface AddInfrastructureInput {
+  node: string
+  name: string
+  technology?: string
+  environment?: string
+  id?: string
+}
+
+/** Adds an infrastructure node and returns its id. Shared by `deploy infra add` and `apply`. */
+export function addInfrastructure(session: Session, input: AddInfrastructureInput): { id: string; node: string; environment: string } {
+  const ws = session.workspace()
+  const { env, node } = resolveNode(ws, input.node, input.environment)
+  const rawId = session.actions().addInfrastructureNode(env.name, node.id)
+  if (!rawId) throw new CliFailure('VALIDATION', `Could not add infrastructure node '${input.name}' to '${node.id}'.`)
+  session.actions().updateDeploymentElement(env.name, rawId, { name: input.name, technology: input.technology })
+  const id = assignIdentifier(session, rawId, input.id, input.name)
+  return { id, node: node.id, environment: env.name }
+}
+
+function envAdd(session: Session, args: ParsedArgs): CliResult {
+  const name = args.positionals[2] ?? flag(args, 'name')
+  if (!name) throw new CliFailure('USAGE', 'deploy env add needs an environment name')
+  return finish(session, args, 'deploy', [], { environment: addEnvironment(session, name) })
+}
+
+function nodeAdd(session: Session, args: ParsedArgs): CliResult {
+  const name = required(args, 'name')
+  const added = addNode(session, {
+    environment: required(args, 'env'),
+    name,
+    parent: flag(args, 'parent'),
+    technology: flag(args, 'technology'),
+    instances: flag(args, 'instances'),
+    id: flag(args, 'id'),
+  })
+  return finish(session, args, 'deploy', [added.id], { id: added.id, name, environment: added.environment, ...(added.parent ? { parent: added.parent } : {}) })
+}
+
+function instanceAdd(session: Session, args: ParsedArgs): CliResult {
+  const added = addInstance(session, {
+    node: required(args, 'node'),
+    of: required(args, 'of'),
+    environment: flag(args, 'env'),
+    id: flag(args, 'id'),
+  })
+  return finish(session, args, 'deploy', [added.id], added)
 }
 
 function infraAdd(session: Session, args: ParsedArgs): CliResult {
-  const ws = session.workspace()
-  const { env, node } = resolveNode(ws, required(args, 'node'), flag(args, 'env'))
   const name = required(args, 'name')
-  const rawId = session.actions().addInfrastructureNode(env.name, node.id)
-  if (!rawId) throw new CliFailure('VALIDATION', `Could not add infrastructure node '${name}' to '${node.id}'.`)
-  session.actions().updateDeploymentElement(env.name, rawId, { name, technology: flag(args, 'technology') })
-  const id = assignIdentifier(session, rawId, args, name)
-  return finish(session, args, 'deploy', [id], { id, name, node: node.id, environment: env.name })
+  const added = addInfrastructure(session, {
+    node: required(args, 'node'),
+    name,
+    technology: flag(args, 'technology'),
+    environment: flag(args, 'env'),
+    id: flag(args, 'id'),
+  })
+  return finish(session, args, 'deploy', [added.id], { id: added.id, name, node: added.node, environment: added.environment })
 }
 
 /** Ids a delete of `id` removes: the element, plus a deployment node's whole subtree. */

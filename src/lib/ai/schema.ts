@@ -120,21 +120,6 @@ const OP_NAMES: ReadonlySet<string> = new Set<EditOp['op']>([
   'addView',
 ])
 
-/** The fields each operation uses, besides `op`. The applier ignores any other
- *  field, so the CLI rejects an operation that carries one instead of dropping
- *  it silently (a plan file has no structured-output schema to stop it). */
-export const EDIT_OP_FIELDS: { readonly [K in EditOp['op']]: readonly Exclude<keyof Extract<EditOp, { op: K }>, 'op'>[] } = {
-  addPerson: ['ref', 'name', 'description'],
-  addSoftwareSystem: ['ref', 'name', 'description', 'external'],
-  addContainer: ['ref', 'parent', 'name', 'description', 'technology'],
-  addComponent: ['ref', 'parent', 'name', 'description', 'technology'],
-  addRelationship: ['source', 'destination', 'description', 'technology'],
-  updateElement: ['id', 'name', 'description', 'technology', 'location', 'tags', 'status', 'owner'],
-  updateRelationship: ['id', 'description', 'technology'],
-  deleteElement: ['id'],
-  addView: ['viewType', 'scope', 'title'],
-}
-
 const OP_STRING_FIELDS = [
   'ref', 'id', 'name', 'description', 'technology', 'parent', 'source', 'destination', 'owner',
   'scope', 'title',

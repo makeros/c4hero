@@ -42,6 +42,10 @@ export interface Session {
    *  view created during the session to the readable default (`<scope>-<type>`)
    *  unless its key was chosen by the user and marked here. */
   markExplicitViewKey(key: string): void
+  /** Gives every view created so far its readable key now instead of at save,
+   *  so later edits can address it by that key. `save` still reports every
+   *  rename, including these, in `renamedViews`. */
+  settleViewKeys(): void
   save(opts: { dryRun: boolean }): SaveResult
 }
 
@@ -77,12 +81,13 @@ export function openSession(file: string, opts: { force: boolean }): Session {
   const renames = new Map<string, string>()
   const removed = new Set<string>()
   const settledViewKeys = new Set(allViewsOf(workspace).map((v) => v.key))
+  const renamed: Record<string, string> = {}
 
-  /** Renames session-created views with a non-explicit key to readable ones.
-   *  Nothing in the workspace refers to a view by key (the sidecar is built from
-   *  the views at save time), so changing `view.key` is the whole rename. */
+  /** Renames session-created views with a non-explicit key to readable ones,
+   *  recording each rename in `renamed`. Nothing in the workspace refers to a
+   *  view by key (the sidecar is built from the views at save time), so
+   *  changing `view.key` is the whole rename. */
   function renameAutoViews(): Record<string, string> {
-    const renamed: Record<string, string> = {}
     const pending = allViewsOf(useWorkspaceStore.getState().workspace!).filter((v) => !settledViewKeys.has(v.key))
     if (pending.length === 0) return renamed
     const next = structuredClone(useWorkspaceStore.getState().workspace!)
@@ -114,8 +119,11 @@ export function openSession(file: string, opts: { force: boolean }): Session {
     markExplicitViewKey(key) {
       settledViewKeys.add(key)
     },
+    settleViewKeys() {
+      renameAutoViews()
+    },
     save({ dryRun }) {
-      const renamedViews = renameAutoViews()
+      const renamedViews = { ...renameAutoViews() }
       const ws = this.workspace()
       const nextDsl = serializeDSL(ws)
       assertSerializedKeepsContent(ws, nextDsl)

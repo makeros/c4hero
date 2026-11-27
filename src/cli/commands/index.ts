@@ -1,3 +1,4 @@
+import { applyCommands } from './apply'
 import { deploymentCommands } from './deployment'
 import { docsCommands } from './docs'
 import { dynamicCommands } from './dynamic'
@@ -12,6 +13,7 @@ import { workspaceCommands } from './workspace'
 /** Every command, in help order. New command modules register here. */
 export const COMMANDS: CommandModule[] = [
   ...workspaceCommands,
+  ...applyCommands,
   ...readCommands,
   ...elementCommands,
   ...relationshipCommands,

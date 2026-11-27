@@ -119,7 +119,7 @@ export function resolveRelationship(ws: Workspace, ref: string, match?: string):
   if (matches.length > 1) {
     throw new CliFailure(
       'AMBIGUOUS',
-      `${matches.length} relationships from '${src.id}' to '${dst.id}'. Pass --match <description> or a relationship id.`,
+      `${matches.length} relationships from '${src.id}' to '${dst.id}'. Give the current description (--match, or match in a plan) or a relationship id.`,
       matches.map(describeRel),
     )
   }

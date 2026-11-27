@@ -4,15 +4,9 @@ import path from 'node:path'
 import type { DocLink, Workspace } from '@/types/model'
 import { walkDeploymentNodes } from '@/lib/deployment'
 import { serializeDSL } from '@/lib/dsl'
-import { applyEditPlan, summarizeSkips, type AppliedOp, type EditActions } from '@/lib/ai/operations'
-import { EDIT_OP_FIELDS, MAX_PLAN_OPS, isEditOp, sanitizeEditOp } from '@/lib/ai/schema'
-import { isRecord } from '@/lib/guards'
 import { healthFieldCounts, missingInfoGaps } from '@/lib/ai/sweep'
-import { flattenElements } from '@/lib/ai/context'
-import type { EditOp } from '@/lib/ai/types'
 import { checkModelIntegrity } from '@/lib/modelIntegrity'
 import { isInsideRoot, isInsideRootReal } from '@/lib/docPath'
-import { deriveIdentifier, renameElementId } from '@/lib/renameIdentifier'
 import { validateScope } from '@/lib/scopeValidation'
 import { extractSidecar, serializeSidecar } from '@/lib/sidecar'
 import { sidecarName } from '@/lib/sidecarName'
@@ -23,16 +17,13 @@ import {
   createMicroservicesTemplate,
   createMonolithTemplate,
 } from '@/lib/templates'
-import type { WorkspaceState } from '@/store/workspace'
-import { allViewsOf } from '@/store/workspace-helpers'
 import { boolFlag, flag } from '../args'
 import { CliFailure, ParseFailedError } from '../errors'
 import { discoverWorkspace, findRoot, projectRootFor } from '../discover'
 import { describeFinding, findLossyConstructs } from '../lossyGuard'
 import type { CliResult } from '../output'
 import { openSession } from '../session'
-import { takenIds } from './shared'
-import { MUTATING_BOOLEANS, type CommandContext, type CommandModule } from './types'
+import type { CommandModule } from './types'
 
 // ─── init ───────────────────────────────────────────────────────────
 
@@ -222,174 +213,4 @@ const check: CommandModule = {
   },
 }
 
-// ─── apply ──────────────────────────────────────────────────────────
-
-/** EditActions bound to the session's store, mirroring `storeEditActions` in
- *  src/components/ai/aiHelpers.ts (which is React-coupled, so not importable).
- *  Ids the store mints are recorded so refs can be given readable ids later. */
-function editActions(s: () => WorkspaceState, created: string[]): EditActions {
-  const track = (id: string) => (created.push(id), id)
-  return {
-    addPerson: (name) => track(s().addPerson(name)),
-    addSoftwareSystem: (name, external) => track(s().addSoftwareSystem(name, undefined, external ? 'External' : undefined)),
-    addContainer: (systemId, name) => track(s().addContainer(systemId, name)),
-    addComponent: (containerId, name) => track(s().addComponent(containerId, name)),
-    addRelationship: (src, dst, desc, tech) => s().addRelationship(src, dst, desc, tech),
-    updateElement: (id, patch) => s().updateElement(id, patch),
-    updateRelationship: (id, patch) => s().updateRelationship(id, patch),
-    deleteElement: (id) => s().deleteElement(id),
-    addView: (type, scopeId, title) => s().addView(type, scopeId, title),
-  }
-}
-
-function readPlan(file: string): { operations: EditOp[]; rejected: { index: number; reason: string }[] } {
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(file, 'utf8'))
-  } catch (err) {
-    throw new CliFailure('USAGE', `Cannot read plan ${file}: ${(err as Error).message}`)
-  }
-  const ops = (raw as { operations?: unknown } | null)?.operations
-  if (!Array.isArray(ops)) throw new CliFailure('VALIDATION', 'Plan must be a JSON object { "operations": [...] }')
-
-  const operations: EditOp[] = []
-  const rejected: { index: number; reason: string }[] = []
-  ops.forEach((candidate, index) => {
-    if (operations.length >= MAX_PLAN_OPS) return rejected.push({ index, reason: `plan exceeds ${MAX_PLAN_OPS} operations` })
-    const problem = planOpProblem(candidate)
-    if (problem) return rejected.push({ index, reason: problem })
-    const clean = sanitizeEditOp(candidate as EditOp)
-    if (clean) operations.push(clean)
-    else rejected.push({ index, reason: 'an id, ref, parent, source, destination or scope is too long' })
-  })
-  return { operations, rejected }
-}
-
-const REQUIRED_OP_FIELDS: Record<EditOp['op'], string> = {
-  addPerson: 'ref and name',
-  addSoftwareSystem: 'ref and name',
-  addContainer: 'ref, parent and name',
-  addComponent: 'ref, parent and name',
-  addRelationship: 'source and destination',
-  updateElement: 'id',
-  updateRelationship: 'id',
-  deleteElement: 'id',
-  addView: 'viewType (systemLandscape, systemContext, container or component; add dynamic and deployment views with `view add`)',
-}
-
-const ELEMENT_ONLY_FIELDS = new Set(['tags', 'status', 'owner', 'location'])
-
-/** Why a plan entry cannot be applied as written, or null when it can. A field the
- *  operation does not use is an error: the applier would ignore it, and the
- *  caller would never learn that its tags or styles were lost. */
-function planOpProblem(candidate: unknown): string | null {
-  if (!isRecord(candidate) || typeof candidate.op !== 'string') return 'not an object with an "op" field'
-  const op = candidate.op
-  if (!Object.hasOwn(EDIT_OP_FIELDS, op)) return `unknown op '${op}'`
-  const allowed: readonly string[] = EDIT_OP_FIELDS[op as EditOp['op']]
-  const extra = Object.keys(candidate).filter((k) => k !== 'op' && !allowed.includes(k))
-  if (extra.length > 0) {
-    const list = extra.map((f) => `'${f}'`).join(', ')
-    const hint = op.startsWith('add') && op !== 'addRelationship' && op !== 'addView' && extra.every((f) => ELEMENT_ONLY_FIELDS.has(f))
-      ? ' Set them with an updateElement op whose id is this ref.'
-      : ''
-    return `${op} does not take ${list} (it takes ${allowed.join(', ')}).${hint}`
-  }
-  if (!isEditOp(candidate)) return `${op} needs ${REQUIRED_OP_FIELDS[op as EditOp['op']]}, with each field of the right type`
-  return null
-}
-
-const apply: CommandModule = {
-  name: 'apply',
-  summary: 'Apply an EditPlan JSON file to the workspace',
-  flags: { values: ['plan'], booleans: MUTATING_BOOLEANS },
-  usage: 'apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]',
-  run(args, ctx: CommandContext) {
-    const planFile = flag(args, 'plan')
-    if (!planFile) throw new CliFailure('USAGE', 'apply requires --plan <file.json>')
-    const { operations, rejected } = readPlan(path.resolve(ctx.cwd, planFile))
-
-    const file = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
-    const session = openSession(file, { force: boolFlag(args, 'force') })
-
-    const before = session.workspace()
-    const beforeIds = new Set(flattenElements(before).map((e) => e.id))
-    const beforeViews = new Set(allViewsOf(before).map((v) => v.key))
-    const created: string[] = []
-    const result = applyEditPlan({ operations }, editActions(() => session.actions(), created), before)
-
-    // Deleted elements (and their cascaded descendants) leave the sidecar.
-    const afterApply = session.workspace()
-    const surviving = new Set(flattenElements(afterApply).map((e) => e.id))
-    for (const id of beforeIds) if (!surviving.has(id)) session.recordRemoved(id)
-
-    // Created elements get readable ids. Renaming after the apply keeps
-    // applyEditPlan's ref resolution on the store-minted ids.
-    const refs: Record<string, string> = {}
-    const elementCreates = result.applied.filter((a) => a.ok && /^add(Person|SoftwareSystem|Container|Component)$/.test(a.op.op))
-    if (elementCreates.length > 0) {
-      const ws = structuredClone(afterApply)
-      const taken = takenIds(ws)
-      const names = new Map(flattenElements(ws).map((e) => [e.id, e.name]))
-      elementCreates.forEach((a, i) => {
-        const oldId = created[i]
-        const newId = deriveIdentifier(names.get(oldId) ?? 'item', taken)
-        taken.add(newId)
-        try {
-          renameElementId(ws, oldId, newId)
-        } catch (err) {
-          throw new CliFailure('VALIDATION', `Cannot give ${oldId} the id ${newId}: ${(err as Error).message}`)
-        }
-        session.recordRename(oldId, newId)
-        const ref = (a.op as { ref?: string }).ref
-        refs[ref || oldId] = newId
-      })
-      session.actions().loadWorkspace(ws)
-    }
-
-    const dryRun = boolFlag(args, 'dry-run')
-    // Save first: it renames store-minted view keys to readable ones.
-    const save = session.save({ dryRun })
-    const final = session.workspace()
-    const finalIds = new Set(flattenElements(final).map((e) => e.id))
-
-    const describe = (a: AppliedOp) => ({
-      op: a.op.op,
-      ...('ref' in a.op && a.op.ref ? { ref: a.op.ref } : {}),
-      ...('name' in a.op && a.op.name ? { name: a.op.name } : {}),
-      status: a.ok ? 'applied' : 'skipped',
-      ...(a.reason ? { reason: a.reason } : {}),
-    })
-    const skipSummary = summarizeSkips(result)
-    const warnings = [
-      ...(skipSummary ? [skipSummary] : []),
-      ...(rejected.length > 0
-        ? [`Rejected ${rejected.length} invalid operation(s): ${rejected.map((r) => `index ${r.index}: ${r.reason}`).join('; ')}`]
-        : []),
-    ]
-    return {
-      ok: true,
-      command: 'apply',
-      file: session.file,
-      changed: save.changed
-        ? {
-            elements: [...finalIds].filter((id) => !beforeIds.has(id)),
-            views: allViewsOf(final).map((v) => v.key).filter((k) => !beforeViews.has(k)),
-          }
-        : {},
-      data: {
-        applied: result.appliedCount,
-        skipped: result.skippedCount + rejected.length,
-        ops: result.applied.map(describe),
-        rejected,
-        refs,
-        saved: !dryRun && save.changed,
-        ...(Object.keys(save.renamedViews).length > 0 ? { renamedViews: save.renamedViews } : {}),
-        ...(save.diff !== undefined ? { diff: save.diff } : {}),
-      },
-      warnings,
-    }
-  },
-}
-
-export const workspaceCommands: CommandModule[] = [init, check, apply]
+export const workspaceCommands: CommandModule[] = [init, check]

@@ -58,11 +58,21 @@ function finish(session: Session, args: ParsedArgs, command: string, viewKey: st
   }
 }
 
-function add(session: Session, args: ParsedArgs, viewKey: string): CliResult {
+export interface AddStepInput {
+  from: string
+  to: string
+  description?: string
+  /** The step travels back over an existing relationship `to -> from`. */
+  response?: boolean
+}
+
+/** Appends a step to a dynamic view, reusing a relationship `from -> to` or
+ *  creating one. Shared by `step add` and `apply`. */
+export function addStep(session: Session, viewKey: string, input: AddStepInput, warnings: string[]): void {
   const view = dynamicView(session, viewKey)
   const ws = session.workspace()
-  const from = resolveElement(ws, required(args, 'from'))
-  const to = resolveElement(ws, required(args, 'to'))
+  const from = resolveElement(ws, input.from)
+  const to = resolveElement(ws, input.to)
   if (from.id === to.id) throw new CliFailure('VALIDATION', 'A step needs two different elements.')
   const eligible = new Set(eligibleStepElements(ws, view).map((e) => e.id))
   for (const el of [from, to]) {
@@ -73,19 +83,28 @@ function add(session: Session, args: ParsedArgs, viewKey: string): CliResult {
 
   const forward = ws.model.relationships.some((r) => r.sourceId === from.id && r.destinationId === to.id)
   const reverse = ws.model.relationships.some((r) => r.sourceId === to.id && r.destinationId === from.id)
-  const warnings: string[] = []
-  if (boolFlag(args, 'response')) {
-    if (forward) throw new CliFailure('USAGE', `--response needs no forward relationship ${from.id} -> ${to.id}; one exists, so the step would not be a response.`)
-    if (!reverse) throw new CliFailure('USAGE', `--response needs an existing relationship ${to.id} -> ${from.id}.`)
+  if (input.response) {
+    if (forward) throw new CliFailure('USAGE', `A response step needs no forward relationship ${from.id} -> ${to.id}; one exists, so the step would not be a response.`)
+    if (!reverse) throw new CliFailure('USAGE', `A response step needs an existing relationship ${to.id} -> ${from.id}.`)
   } else if (!forward && reverse) {
-    warnings.push(`No relationship ${from.id} -> ${to.id}; the step is a response over ${to.id} -> ${from.id}. Pass --response to make this explicit.`)
+    warnings.push(`No relationship ${from.id} -> ${to.id}; the step is a response over ${to.id} -> ${from.id}. Mark it as a response to make this explicit.`)
   }
 
   const before = view.relationships.length
-  session.actions().addDynamicStep(viewKey, from.id, to.id, flag(args, 'description'))
+  session.actions().addDynamicStep(viewKey, from.id, to.id, input.description)
   if (findViewHelper(session.workspace(), viewKey)!.relationships.length === before) {
     throw new CliFailure('USAGE', `The step ${from.id} -> ${to.id} was not added to view '${viewKey}'.`)
   }
+}
+
+function add(session: Session, args: ParsedArgs, viewKey: string): CliResult {
+  const warnings: string[] = []
+  addStep(session, viewKey, {
+    from: required(args, 'from'),
+    to: required(args, 'to'),
+    description: flag(args, 'description'),
+    response: boolFlag(args, 'response'),
+  }, warnings)
   return finish(session, args, 'step', viewKey, warnings)
 }
 

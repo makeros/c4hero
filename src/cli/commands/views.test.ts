@@ -11,6 +11,7 @@ import { buildInitialViewContent, findViewHelper } from '@/store/workspace-helpe
 import type { Workspace } from '@/types/model'
 import { parseArgs } from '../args'
 import type { CliResult } from '../output'
+import { step } from './dynamic'
 import { viewCommands } from './views'
 
 let dir: string
@@ -143,6 +144,43 @@ describe('view update', () => {
     await expect(run('view', 'update', 'v')).rejects.toMatchObject({ code: 'USAGE' })
     await expect(run('view', 'update', 'v', '--auto-layout', 'XX')).rejects.toMatchObject({ code: 'USAGE' })
     await expect(run('view', 'update', 'v', '--include', 'missing')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+})
+
+describe('view update: sequence rendering', () => {
+  const person = base.model.people[0].id
+  const [first, second] = system.containers.map((c) => c.id)
+
+  async function flowView() {
+    await run('view', 'add', '--type', 'dynamic', '--scope', system.id, '--key', 'flow')
+    for (const [from, to] of [[person, first], [first, second]]) {
+      await step.run(parseArgs(['step', 'add', '--view', 'flow', '--from', from, '--to', to, '--file', file]), { cwd: dir })
+    }
+  }
+
+  it('draws a dynamic view as a sequence with the given lifeline order, and back', async () => {
+    await flowView()
+    const res = await run('view', 'update', 'flow', '--render-as', 'sequence', '--sequence-order', `${second},${first},${person}`)
+    expect(res.changed).toEqual({ views: ['flow'] })
+    const view = findViewHelper(reload(), 'flow')!
+    expect(view.renderAs).toBe('sequence')
+    expect(view.sequenceOrder).toEqual([second, first, person])
+
+    await run('view', 'update', 'flow', '--render-as', 'diagram', '--sequence-order', '')
+    const back = findViewHelper(reload(), 'flow')!
+    expect(back.renderAs).toBeUndefined()
+    expect(back.sequenceOrder ?? []).toEqual([])
+  })
+
+  it('rejects sequence flags on other views, unknown render modes and non-participants', async () => {
+    await flowView()
+    await run('view', 'add', '--type', 'container', '--scope', system.id, '--key', 'v')
+    await expect(run('view', 'update', 'v', '--render-as', 'sequence')).rejects.toMatchObject({ code: 'USAGE' })
+    await expect(run('view', 'update', 'flow', '--render-as', 'table')).rejects.toMatchObject({ code: 'USAGE' })
+    const outsider = system.containers.find((c) => c.id !== first && c.id !== second)!.id
+    await expect(run('view', 'update', 'flow', '--sequence-order', outsider)).rejects.toMatchObject({ code: 'USAGE', candidates: expect.arrayContaining([first, second, person]) })
+    await expect(run('view', 'update', 'flow', '--sequence-order', `${first},${first}`)).rejects.toMatchObject({ code: 'USAGE' })
+    expect(findViewHelper(reload(), 'flow')!.renderAs).toBeUndefined()
   })
 })
 
