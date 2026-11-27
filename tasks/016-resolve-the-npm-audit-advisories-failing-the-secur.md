@@ -1,7 +1,7 @@
 ---
 title: "Resolve the npm audit advisories failing the security job"
 id: "016"
-status: in-progress
+status: completed
 priority: high
 type: chore
 tags: ["ci", "security", "deps"]
@@ -19,6 +19,7 @@ verify:
     run: "npm run check"
   - type: assert
     check: "Every new allowlist entry states why the advisory does not apply and a review date"
+completed_at: 2026-11-27
 ---
 
 # Resolve the npm audit advisories failing the security job
