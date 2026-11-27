@@ -1,7 +1,7 @@
 ---
 title: "Model deployment views from infrastructure files"
 id: "008"
-status: in-progress
+status: completed
 priority: high
 type: feature
 tags: ["plugin", "skill"]
@@ -19,6 +19,7 @@ verify:
     check: "After applying, `c4hero check` is ok and `c4hero views` lists a deployment view per environment"
   - type: bash
     run: "node scripts/check-skill-dsl-examples.mjs"
+completed_at: 2026-11-27
 ---
 
 # Model deployment views from infrastructure files
