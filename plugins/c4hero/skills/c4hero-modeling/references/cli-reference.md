@@ -7,9 +7,10 @@ Invoke as `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs" <command> ...` (abbreviat
 - Output and errors
 - Global behaviour
 - Workspace commands: init, check, apply
-- Read commands: list, show, views, graph
+- Read commands: list, show, views, graph, groups
 - Element commands: add, update, remove, rename-id, move
 - Relationship commands: relate, update-rel, unrelate
+- Group commands: group
 - Document commands: link-doc, unlink-doc
 - View commands: view, style, step
 - Deployment: deploy
@@ -20,7 +21,7 @@ Invoke as `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs" <command> ...` (abbreviat
 
 One JSON object on stdout: `{ ok, command, file?, changed?, data?, warnings[], error? }`.
 
-- `changed`: `{ elements?: string[], relationships?: string[], views?: string[], styles?: string[] }`. Every mutating command returns it, and it lists only what the save actually changed: `{}` when the file and sidecar came out identical (re-running the same command, a no-op update). On `--dry-run` it shows what would change. Relationships appear as `src->dst` (or a `rel-N` id when linked by id); `styles` entries are `element:<tag>` or `relationship:<tag>`.
+- `changed`: `{ elements?: string[], relationships?: string[], views?: string[], styles?: string[], groups?: string[] }`. Every mutating command returns it, and it lists only what the save actually changed: `{}` when the file and sidecar came out identical (re-running the same command, a no-op update). On `--dry-run` it shows what would change. Relationships appear as `src->dst` (or a `rel-N` id when linked by id); `styles` entries are `element:<tag>` or `relationship:<tag>`; `groups` entries are group refs (a removed group by its former path).
 - `warnings`: strings (name clash, layout-locked view, missing doc file, rejected plan operations).
 - `error`: `{ code, message, candidates? }`.
 - `--pretty` prints human-readable text instead of JSON. Never parse `--pretty`.
@@ -63,8 +64,8 @@ Applies a plan `{ "operations": [...] }` in one atomic save. Data: `{ applied, s
 - **Validation first.** An operation with an unknown op, a field it does not take, a field of the wrong type or value, missing required fields, or a `ref` that is already an id, view key or earlier ref is `rejected` and never runs. The reason names the problem.
 - **Order.** Model operations (`addPerson`, `addSoftwareSystem`, `addContainer`, `addComponent`, `addRelationship`, `updateElement`, `deleteElement`) run first in dependency order: parents before children, relationships after elements, deletes last. New elements then get readable ids, and views the adds created get their readable keys. All other operations run after that, in plan order.
 - **Skips.** An operation that cannot run (unknown element, ambiguous relationship, view of the wrong type) is `skipped` with the reason, and any change it made is rolled back. The rest of the plan still applies.
-- **Refs.** A `ref` names a new element, view or deployment element for later operations. Any field that takes an element, view or node accepts a real id, an earlier `ref`, or (for elements) a unique name. `data.refs` maps each ref to its final id or view key.
-- `data.ops[]` has one entry per plan entry, in plan order: `{ index, op, ref?, name?, status: applied|skipped|rejected, reason? }`. `changed` lists new elements, new or changed views, and added, changed or removed relationships (`src->dst`) and styles.
+- **Refs.** A `ref` names a new element, view, group or deployment element for later operations. Any field that takes an element, view or node accepts a real id, an earlier `ref`, or (for elements) a unique name; a field that takes a group accepts an earlier `ref` or a group ref (see Groups). `data.refs` maps each ref to its final id, view key or group ref.
+- `data.ops[]` has one entry per plan entry, in plan order: `{ index, op, ref?, name?, status: applied|skipped|rejected, reason? }`. `changed` lists new elements, new or changed views, added, changed or removed relationships (`src->dst`), styles and groups.
 
 | op | fields |
 | --- | --- |
@@ -83,16 +84,20 @@ Applies a plan `{ "operations": [...] }` in one atomic save. Data: `{ applied, s
 | `addDeploymentNode` | `environment`, `name`, `ref?`, `id?`, `parent?` (node), `technology?`, `instances?` |
 | `addInfrastructureNode` | `node`, `name`, `ref?`, `id?`, `technology?`, `environment?` |
 | `addInstance` | `node`, `of` (container or software system), `ref?`, `id?`, `environment?` |
+| `addGroup` | `name`, `ref?`, `members?` (element refs), `parent?` (group) |
+| `updateGroup` | `group`, `name?`, `addMembers?`, `removeMembers?` (element refs), `parent?` (group, or `""` for top level) |
+| `deleteGroup` | `group` |
 | `setElementStyle` | `tag`, at least one of `background`, `color`, `shape`, `border`, `stroke`, `icon`, `thickness`, `fontSize`, `opacity` |
 | `setRelationshipStyle` | `tag`, at least one of `color`, `thickness`, `dashed`, `fontSize`, `opacity` |
 
-Values: `status` is `Live`, `Planned`, `Deprecated` or `Removed`; `location` is `Internal` or `External`; `interactionStyle` is `Synchronous` or `Asynchronous`; `lineStyle` is `Curved`, `Straight` or `Orthogonal`; `viewType` is `systemLandscape`, `systemContext`, `container`, `component`, `dynamic` or `deployment`; `autoLayout` is `TB`, `BT`, `LR` or `RL`; `renderAs` is `sequence` or `diagram`. `tags` is an array of strings and is added to the existing tags, never replacing them. `thickness`, `fontSize` and `opacity` are numbers, `dashed`, `external` and `response` booleans, and `instances` a whole number or a string such as `"1..N"`. Each operation behaves like its CLI command (`addView` like `view add`, `updateView` like `view update`, `addStep` like `step add`, the deployment ops like `deploy ... add`, the style ops like `style`).
+Values: `status` is `Live`, `Planned`, `Deprecated` or `Removed`; `location` is `Internal` or `External`; `interactionStyle` is `Synchronous` or `Asynchronous`; `lineStyle` is `Curved`, `Straight` or `Orthogonal`; `viewType` is `systemLandscape`, `systemContext`, `container`, `component`, `dynamic` or `deployment`; `autoLayout` is `TB`, `BT`, `LR` or `RL`; `renderAs` is `sequence` or `diagram`. `tags` is an array of strings and is added to the existing tags, never replacing them. `thickness`, `fontSize` and `opacity` are numbers, `dashed`, `external` and `response` booleans, and `instances` a whole number or a string such as `"1..N"`. Each operation behaves like its CLI command (`addView` like `view add`, `updateView` like `view update`, `addStep` like `step add`, the deployment ops like `deploy ... add`, the group ops like `group add|update|remove`, the style ops like `style`).
 
 ## Read
 
-- `c4hero list [--type person|softwareSystem|container|component] [--parent <ref>]`: `data.elements[]` of `{ id, type, name, parent?, description?, technology?, external?, status?, owner?, tags }`. Optional fields appear only when set; `external: true` marks an external person or software system.
-- `c4hero show <ref>`: `{ id, type, name, description, technology, tags, properties, url, documents[{path,title}], status, owner, location, parent, children[], incoming[], outgoing[], views[] }`; relationships are `{ id, source, destination, description, technology }`.
+- `c4hero list [--type person|softwareSystem|container|component] [--parent <ref>]`: `data.elements[]` of `{ id, type, name, parent?, group?, description?, technology?, external?, status?, owner?, tags }`. Optional fields appear only when set; `external: true` marks an external person or software system, and `group` is the ref of the element's innermost group.
+- `c4hero show <ref>`: `{ id, type, name, description, technology, tags, properties, url, documents[{path,title}], status, owner, location, parent, group, children[], incoming[], outgoing[], views[] }`; `group` is the ref of the element's innermost group (`Zone/Team`) or `null`; relationships are `{ id, source, destination, description, technology }`.
 - `c4hero views`: `data.views[]` of `{ key, type, title, scope, elements, relationships, autoLayout, locked, renderAs, sequenceOrder }`. `renderAs` is `diagram` or `sequence` for dynamic views and `null` otherwise; `sequenceOrder` is the lifeline order set with `view update --sequence-order`, else `null`.
+- `c4hero groups`: `data.groups[]` of `{ ref, path, name, parent, scope, members[] }`. `path` is `Outer/Inner`, `parent` the enclosing group's ref or `null`, `scope` the system (container groups) or container (component groups) the group lives in, else `null`, and `members` the element ids, the members of nested groups included.
 - `c4hero graph [<ref>]`: `{ nodes[{id,type,name,parent}], edges[{id,source,destination,description,technology}] }`; with `<ref>` only that element's neighbourhood.
 
 ## Elements
@@ -126,6 +131,19 @@ Parallel relationships between the same pair are allowed.
 
 ### unrelate
 `c4hero unrelate <relRef> [--match <description>]`
+
+## Groups
+
+```
+c4hero group add <name> [--members <ref,ref,...>] [--parent <group>]
+c4hero group update <group> [--name <name>] [--add-member <ref>]... [--remove-member <ref>]... [--parent <group>|'']
+c4hero group remove <group>
+```
+Groups have no identifier in the DSL; they are addressed by group ref: the path of names from the outermost group (`Zone/Team`), or the name alone when it is unique. When groups at different levels share a path, the plain path means the top-level one and `<systemOrContainerId>:<path>` the one inside that system or container. `groups`, `list` and `show` print the shortest ref that works. An ambiguous name fails `AMBIGUOUS` with the candidates' refs.
+
+Membership follows Structurizr: an element is in one chain of nested groups, and a group holds every member of the groups nested in it. Adding an element to a group also adds it to the enclosing groups and takes it out of any unrelated group (`warnings` names the group it left). Removing it from a group also removes it from that group's nested groups; it stays in the enclosing groups. `--parent` nests a group (its members join the new parent chain); `--parent ''` makes it top level. `group remove` keeps the elements, lifts nested groups to the removed group's parent and leaves the members in that parent.
+
+A group holds people and software systems, containers of one system, or components of one container, and nested groups follow their parent; mixing levels is exit 2 `VALIDATION`, as are a name containing `/`, a name already used by a group with the same parent at the same level, nesting a group in itself or its own nested group, and any change the DSL could not write back with the same members. Data: `{ ref, path, name, parent, scope, members }` (`{ removed }` for `remove`); `changed.groups` lists the ref. Group styling is not covered.
 
 ## Documents
 

@@ -66,6 +66,9 @@ blank|microservices|monolith|eventDriven|bigBank --file <path>`.
   regenerated on every parse and can shift between CLI calls. When there are
   parallel edges between the same pair, the call fails `AMBIGUOUS` listing them;
   add `--match "<current description>"` to pick one.
+- **Groups** (`<group>`): the path of names from the outermost group
+  (`Zone/Team`), or the name alone when unique; `groups` lists every group
+  with its ref and members, and `show <ref>` gives an element's `group`.
 
 ```bash
 c4hero update-rel 'orderService->billingService' --match "Reads from" --description "Queries invoices from"
@@ -88,6 +91,17 @@ unique: adding a name that already exists still succeeds but is created as
 reference. `add` places the element in the views like the app does and warns
 when a view is layout-locked (the element then has no position until the user
 opens the view in c4hero).
+
+## Groups
+
+Group elements with `group add "<name>" --members a,b [--parent <group>]`,
+then `group update <group> --add-member x --remove-member y --name ...
+--parent <group>|''` and `group remove <group>` (elements stay). Members
+follow Structurizr: one chain of nested groups per element, so adding an
+element to a group moves it out of an unrelated group (see `warnings`), and a
+group holds one level only: people and systems, containers of one system, or
+components of one container. In a plan: `addGroup`, `updateGroup`,
+`deleteGroup`.
 
 ## Many changes at once: `apply --plan`
 
@@ -112,15 +126,15 @@ existing ones use their real id or view key.
 ] }
 ```
 
-Element, relationship, view, step, deployment and style operations are all
-available; fields per op are in [cli-reference.md](./references/cli-reference.md#apply).
+Element, relationship, group, view, step, deployment and style operations are
+all available; fields per op are in [cli-reference.md](./references/cli-reference.md#apply).
 Address relationships by `source` and `destination` (plus `match` with the
 current description for parallel edges), never by `rel-N` id. Model operations
 run first (parents before children, deletes last), then everything else in plan
 order. Every entry gets a status in `data.ops` (`applied`, `skipped` or
 `rejected`, with a reason) and the command exits 0 either way, so read it. A
 field an op does not take, or a wrong value, rejects that op; a skipped op is
-rolled back. `data.refs` maps each ref to its final id or view key. Use
+rolled back. `data.refs` maps each ref to its final id, view key or group ref. Use
 `--dry-run` first.
 
 ## When the CLI refuses: `LOSSY_FILE` (exit 3)

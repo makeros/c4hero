@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.11.0: groups in the CLI and in `apply` plans.**
+  `c4hero group add|update|remove` creates, renames, nests and removes
+  groups and changes their members, and `c4hero groups` lists them. Plans
+  take `addGroup`, `updateGroup` and `deleteGroup`. Groups are addressed by
+  name or by their `Outer/Inner` path, since the DSL gives them no
+  identifier. Membership follows Structurizr: adding an element to a group
+  moves it out of any unrelated group, and a group holds one level of
+  elements. `list` and `show` report the group an element belongs to.
+
 - **Claude Code plugin 0.10.0: workspaces split with `!include`.** `check`,
   `list`, `show`, `views`, `graph` and `export` resolve local
   `!include <file|directory>` relative to the including file (a directory
@@ -163,6 +172,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A workspace with nested groups can be edited again by the CLI. The
+  `structurizr.groupSeparator` properties block the serializer writes for
+  nested groups was reported as unmodelled, so every later CLI write failed
+  with `LOSSY_FILE` and `check` listed it as lossy.
 - **Claude Code plugin 0.2.0.** The version is bumped so installed copies pick
   up the plugin changes made since 0.1.0. `c4hero apply --plan` now rejects an
   operation that carries a field it does not take, such as `technology` on

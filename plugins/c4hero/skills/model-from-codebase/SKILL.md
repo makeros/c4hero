@@ -185,7 +185,7 @@ Ops used here: `addPerson`, `addSoftwareSystem` (`external`), `addContainer`/`ad
 (`source`, `destination`, optional `interactionStyle`, e.g. `Asynchronous` for queues and
 events); `updateElement`, `deleteElement`; `updateRelationship` and `deleteRelationship` (by
 `source` and `destination`, plus `match` for parallel edges); `addView` (`viewType`, `scope`,
-`title`). The plan format also covers dynamic steps and styles; see the `c4hero-modeling`
+`title`). The plan format also covers groups, dynamic steps and styles; see the `c4hero-modeling`
 CLI reference. Order is free within dependencies: a `ref` may be used by operations that
 follow its definition. Existing elements are addressed by real id. Read `data.ops` after
 applying: a rejected or skipped entry says why.
