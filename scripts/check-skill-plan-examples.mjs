@@ -133,7 +133,7 @@ try {
   for (const file of files) {
     for (const block of extract(readFileSync(file, 'utf8'))) {
       const problems = checkBlock(block, tmp)
-      const rel = path.relative(root, file)
+      const rel = file.startsWith(root + path.sep) ? path.relative(root, file) : file
       if (block.words[0] === 'plan') checked++
       else if (problems.length === 0) continue
       if (problems.length) {
