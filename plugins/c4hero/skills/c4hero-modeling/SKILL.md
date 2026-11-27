@@ -131,9 +131,10 @@ never refuse (findings appear as `info`).
    first to show the diff).
 4. Otherwise hand-edit the `.dsl` with Edit, following the `structurizr-dsl`
    skill. A hook runs `c4hero check` after every Edit or Write of a `.dsl` file
-   and reports errors back. It skips workspaces that use `!include` and never
-   sees changes made through Bash, so after a Bash edit run `c4hero check`
-   yourself.
+   and reports errors back. Changes made through Bash are only checked when you
+   try to finish (a Stop hook checks every `.dsl` file git sees as changed), so
+   after a Bash edit run `c4hero check` yourself. Both hooks skip workspaces
+   that use `!include`.
 
 ## Docs, properties, sidecar
 

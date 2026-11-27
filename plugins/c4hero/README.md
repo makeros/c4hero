@@ -1,6 +1,6 @@
 # c4hero for Claude Code
 
-Lets Claude Code model C4 architecture in Structurizr DSL through the `c4hero` CLI instead of hand-editing text, and checks every `.dsl` edit automatically.
+Lets Claude Code model C4 architecture in Structurizr DSL through the `c4hero` CLI instead of hand-editing text, and checks every `.dsl` change automatically.
 
 ## Install
 
@@ -28,8 +28,11 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
 - Skills: `c4hero-modeling` (CLI workflow and C4 rules), `structurizr-dsl` (syntax reference for hand edits), `model-from-codebase` (derive a model from manifests and docs).
 - Commands: `/c4hero:link-docs`, `/c4hero:review-model`, `/c4hero:sync-from-code`, `/c4hero:export`.
 - Agent: `architecture-modeler` for multi-step modelling jobs.
-- Hook: before Edit, Write or MultiEdit on a `.c4hero.json` sidecar, denies the edit and tells Claude to change the sidecar through the CLI (`view update --render-as/--sequence-order`, `apply --plan`) instead. The app and CLI still write the sidecar, and writes made through Bash are not blocked.
-- Hook: after Edit, Write or MultiEdit on a `.dsl` file, runs `c4hero check`. Parse and integrity errors are returned to Claude (exit 2) with the exact command to re-run, so it fixes them. Lines the parser tolerates but cannot model are only noted on stderr. Workspaces using `!include` are skipped (includes are not resolved). A CLI failure or timeout never blocks the edit.
+- Hooks:
+  - Before Edit, Write or MultiEdit on a `.c4hero.json` sidecar, denies the edit and tells Claude to change the sidecar through the CLI (`view update --render-as/--sequence-order`, `apply --plan`) instead. The app and CLI still write the sidecar, and writes made through Bash are not blocked.
+  - After Edit, Write or MultiEdit on a `.dsl` file, runs `c4hero check`. Parse and integrity errors are returned to Claude (exit 2) with the exact command to re-run, so it fixes them. Lines the parser tolerates but cannot model are only noted on stderr.
+  - Before Claude stops, runs `c4hero check --fast` on every `.dsl` file git reports as modified, added, renamed or untracked, which catches changes made through Bash (sed, heredocs, scripts). Errors are returned to Claude (exit 2) and it keeps working to fix them. It blocks at most once per turn, does nothing outside a git repository, and adds about 40 ms when no `.dsl` file changed.
+  - Both `.dsl` hooks skip workspaces using `!include` (includes are not resolved), and a git or CLI failure or timeout never blocks.
 
 ## CLI quickstart
 

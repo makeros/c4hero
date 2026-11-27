@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.3.0: `.dsl` changes made through Bash are checked.**
+  A new Stop hook runs `c4hero check --fast` on every `.dsl` file git reports
+  as modified, added, renamed or untracked before Claude finishes, and returns
+  parse and integrity errors to it so it fixes them. Before, only Edit, Write
+  and MultiEdit were checked, so edits made with sed, heredocs or scripts went
+  unvalidated. The hook blocks at most once per turn, skips workspaces that
+  use `!include`, and never blocks on a git or CLI failure. The release also
+  ships the hook that denies Edit, Write and MultiEdit on `.c4hero.json`
+  sidecars and points Claude to `view update` and `apply --plan`.
 - **Adjustable orthogonal routes.** Selecting an orthogonal relationship shows
   a grip on its middle segment; drag it (or use the arrow keys) to slide the
   segment toward the source or the target, and double-click it or use

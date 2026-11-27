@@ -53,7 +53,7 @@ Creates a workspace from a template. Data: `{ template, name, sidecar }`. Refuse
 
 ### check
 `c4hero check [--fast] [--file <dsl>]`
-Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`. Kinds seen: `parse`, `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only. The post-edit hook runs the full check, blocks only on `errors` and notes `lossy-*` info without blocking.
+Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | null }`. Each entry has `kind`, `message`, optional `id`/`line`. Kinds seen: `parse`, `missing-description`, `missing-technology`, `missing-relationship-label`, `orphan`, `missing-document`, `lossy-*` (info). `ok` is false when `errors` is non-empty: exit 2 `PARSE_FAILED` when they are parse errors, exit 2 `VALIDATION` for integrity or scope errors. `--fast` runs parse plus integrity only. The post-edit hook runs the full check, blocks only on `errors` and notes `lossy-*` info without blocking. The Stop hook runs `--fast` on every `.dsl` file git reports as changed and blocks only on `errors`.
 
 ### apply
 `c4hero apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]`
