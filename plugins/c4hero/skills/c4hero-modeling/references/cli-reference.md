@@ -57,27 +57,41 @@ Data: `{ errors[], warnings[], info[], health: { filled, total, pct, gaps } | nu
 
 ### apply
 `c4hero apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]`
-Applies an EditPlan `{ "operations": [...] }` atomically. Data: `{ applied, skipped, ops[], rejected[{index,reason}], refs{}, saved, renamedViews?, diff? }`. `saved` is `false` on `--dry-run`. Invalid operations are skipped with a warning and exit 0; each `rejected` entry says why. An operation that carries a field it does not take (below) is rejected, not applied without that field. To tag or set status or owner on a new element, add an `updateElement` op whose `id` is the new element's `ref`. Operations (new elements use a temporary `ref`; later ops refer to it):
+Applies a plan `{ "operations": [...] }` in one atomic save. Data: `{ applied, skipped, ops[], rejected[{index,reason}], refs{}, saved, renamedViews?, diff? }`. `saved` is `false` on `--dry-run`. Exit 0 even when operations are skipped or rejected, so always read `ops`.
+
+- **Validation first.** An operation with an unknown op, a field it does not take, a field of the wrong type or value, missing required fields, or a `ref` that is already an id, view key or earlier ref is `rejected` and never runs. The reason names the problem.
+- **Order.** Model operations (`addPerson`, `addSoftwareSystem`, `addContainer`, `addComponent`, `addRelationship`, `updateElement`, `deleteElement`) run first in dependency order: parents before children, relationships after elements, deletes last. New elements then get readable ids, and views the adds created get their readable keys. All other operations run after that, in plan order.
+- **Skips.** An operation that cannot run (unknown element, ambiguous relationship, view of the wrong type) is `skipped` with the reason, and any change it made is rolled back. The rest of the plan still applies.
+- **Refs.** A `ref` names a new element, view or deployment element for later operations. Any field that takes an element, view or node accepts a real id, an earlier `ref`, or (for elements) a unique name. `data.refs` maps each ref to its final id or view key.
+- `data.ops[]` has one entry per plan entry, in plan order: `{ index, op, ref?, name?, status: applied|skipped|rejected, reason? }`. `changed` lists new elements, new or changed views, and added, changed or removed relationships (`src->dst`) and styles.
 
 | op | fields |
 | --- | --- |
-| `addPerson` | `ref`, `name`, `description?` |
-| `addSoftwareSystem` | `ref`, `name`, `description?`, `external?` |
-| `addContainer` | `ref`, `parent`, `name`, `description?`, `technology?` |
-| `addComponent` | `ref`, `parent`, `name`, `description?`, `technology?` |
-| `addRelationship` | `source`, `destination`, `description?`, `technology?` |
-| `updateElement` | `id` (a real id or an earlier `ref`), `name?`, `description?`, `technology?`, `location?` (`Internal`\|`External`, person/system only), `tags?` (added, never replaced), `status?`, `owner?` |
-| `updateRelationship` | `id` (a `rel-N` id valid for this run), `description?`, `technology?` |
-| `deleteElement` | `id` |
-| `addView` | `viewType` (`systemLandscape`\|`systemContext`\|`container`\|`component`), `scope?`, `title?`. Create dynamic and deployment views with `view add` |
+| `addPerson` | `ref`, `name`, `description?`, `tags?`, `status?`, `owner?` |
+| `addSoftwareSystem` | `ref`, `name`, `description?`, `external?`, `tags?`, `status?`, `owner?` |
+| `addContainer`, `addComponent` | `ref`, `parent`, `name`, `description?`, `technology?`, `tags?`, `status?`, `owner?` |
+| `addRelationship` | `source`, `destination`, `description?`, `technology?`, `interactionStyle?`, `lineStyle?`, `tags?` |
+| `updateElement` | `id`, `name?`, `description?`, `technology?`, `location?` (person or system only), `tags?`, `status?`, `owner?` |
+| `deleteElement` | `id` (removes its children and relationships too) |
+| `updateRelationship` | `source` + `destination` (+ `match`: its current description, for parallel edges) or `id`; `description?`, `technology?`, `interactionStyle?`, `lineStyle?`, `tags?` |
+| `deleteRelationship` | `source` + `destination` (+ `match`) or `id` |
+| `addView` | `viewType`, `ref?`, `key?`, `scope?`, `environment?` (deployment), `title?`, `description?` |
+| `updateView` | `view`, `include?` (refs or `*`), `exclude?`, `autoLayout?`, `title?`, `description?`, `renderAs?`, `sequenceOrder?` |
+| `addStep` | `view`, `from`, `to`, `description?`, `response?` |
+| `addDeploymentEnvironment` | `name` |
+| `addDeploymentNode` | `environment`, `name`, `ref?`, `id?`, `parent?` (node), `technology?`, `instances?` |
+| `addInfrastructureNode` | `node`, `name`, `ref?`, `id?`, `technology?`, `environment?` |
+| `addInstance` | `node`, `of` (container or software system), `ref?`, `id?`, `environment?` |
+| `setElementStyle` | `tag`, at least one of `background`, `color`, `shape`, `border`, `stroke`, `icon`, `thickness`, `fontSize`, `opacity` |
+| `setRelationshipStyle` | `tag`, at least one of `color`, `thickness`, `dashed`, `fontSize`, `opacity` |
 
-`parent`, `source`, `destination`, `scope` take a real id or an earlier `ref`.
+Values: `status` is `Live`, `Planned`, `Deprecated` or `Removed`; `location` is `Internal` or `External`; `interactionStyle` is `Synchronous` or `Asynchronous`; `lineStyle` is `Curved`, `Straight` or `Orthogonal`; `viewType` is `systemLandscape`, `systemContext`, `container`, `component`, `dynamic` or `deployment`; `autoLayout` is `TB`, `BT`, `LR` or `RL`; `renderAs` is `sequence` or `diagram`. `tags` is an array of strings and is added to the existing tags, never replacing them. `thickness`, `fontSize` and `opacity` are numbers, `dashed`, `external` and `response` booleans, and `instances` a whole number or a string such as `"1..N"`. Each operation behaves like its CLI command (`addView` like `view add`, `updateView` like `view update`, `addStep` like `step add`, the deployment ops like `deploy ... add`, the style ops like `style`).
 
 ## Read
 
 - `c4hero list [--type person|softwareSystem|container|component] [--parent <ref>]`: `data.elements[]` of `{ id, type, name, parent?, description, technology?, tags }`.
 - `c4hero show <ref>`: `{ id, type, name, description, technology, tags, properties, url, documents[{path,title}], status, owner, location, parent, children[], incoming[], outgoing[], views[] }`; relationships are `{ id, source, destination, description, technology }`.
-- `c4hero views`: `data.views[]` of `{ key, type, title, scope, elements, relationships, autoLayout, locked }`.
+- `c4hero views`: `data.views[]` of `{ key, type, title, scope, elements, relationships, autoLayout, locked, renderAs, sequenceOrder }`. `renderAs` is `diagram` or `sequence` for dynamic views and `null` otherwise; `sequenceOrder` is the lifeline order set with `view update --sequence-order`, else `null`.
 - `c4hero graph [<ref>]`: `{ nodes[{id,type,name,parent}], edges[{id,source,destination,description,technology}] }`; with `<ref>` only that element's neighbourhood.
 
 ## Elements
@@ -126,12 +140,14 @@ Path rules: relative to the project root, ending in `.md`, `.markdown`, `.html` 
 ### view
 ```
 c4hero view add --type landscape|context|container|component|dynamic|deployment [--scope <ref>] [--key <key>] [--title <t>] [--description <d>] [--environment <env>]
-c4hero view update <key> [--include <ref|*>]... [--exclude <ref>]... [--auto-layout TB|BT|LR|RL] [--title <t>] [--description <d>]
+c4hero view update <key> [--include <ref|*>]... [--exclude <ref>]... [--auto-layout TB|BT|LR|RL] [--title <t>] [--description <d>] [--render-as sequence|diagram] [--sequence-order <ref,ref,...>]
 c4hero view remove <key>
 ```
 `--scope` is the system (context, container, dynamic) or container (component). `--environment` is for deployment views. `changed.views` lists the key. Without `--key` it is `<scopeId>-<type>` (`landscape` without a scope), made unique with `-2`, `-3`; a `--key` you give is kept as is.
 
-Views that other commands create automatically (`add container`/`component`, `move`, `apply` `addView`) get the same readable default instead of a random key. `changed.views` shows the final keys and `data.renamedViews` maps the store's temporary key to the final one (`{}` is omitted when nothing was renamed).
+`--render-as sequence` draws a dynamic view as a sequence diagram (one lifeline per participant, one message per step); `--render-as diagram` goes back. `--sequence-order a,b,c` sets the left-to-right lifeline order: element refs that take part in the view's steps, each once; unlisted participants follow in first-appearance order, and `--sequence-order ''` resets it. Both are dynamic-only (`USAGE` otherwise), are stored in the sidecar, and are what `export` renders. A layout-locked view keeps its lifeline order and warns.
+
+Views that other commands create automatically (`add container`/`component`, `move`, and the adds in `apply`) get the same readable default instead of a random key. `changed.views` shows the final keys and `data.renamedViews` maps the store's temporary key to the final one (`{}` is omitted when nothing was renamed).
 
 ### style
 ```

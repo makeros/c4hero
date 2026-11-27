@@ -85,27 +85,37 @@ opens the view in c4hero).
 
 ## Many changes at once: `apply --plan`
 
-Write a plan file and apply it in one atomic save. New elements get a temporary
-`ref` that later operations reference; existing elements use their real id.
+Write a plan file and apply it in one atomic save. New elements, views and
+deployment nodes get a temporary `ref` that later operations reference;
+existing ones use their real id or view key.
 
 ```json
 { "operations": [
   { "op": "addSoftwareSystem", "ref": "stripe", "name": "Stripe", "external": true },
   { "op": "addContainer", "ref": "billing", "parent": "platform", "name": "Billing Service",
-    "description": "Issues invoices", "technology": "Go" },
+    "description": "Issues invoices", "technology": "Go", "owner": "Team Billing" },
   { "op": "addRelationship", "source": "billing", "destination": "stripe",
     "description": "Charges cards using", "technology": "HTTPS" },
-  { "op": "updateElement", "id": "orderService", "owner": "Team Orders", "status": "Live" }
+  { "op": "updateRelationship", "source": "orderService", "destination": "billing",
+    "match": "Calls", "description": "Requests invoices from", "interactionStyle": "Asynchronous" },
+  { "op": "deleteRelationship", "source": "orderService", "destination": "legacyBilling" },
+  { "op": "addView", "ref": "checkout", "viewType": "dynamic", "scope": "platform", "title": "Checkout" },
+  { "op": "addStep", "view": "checkout", "from": "orderService", "to": "billing", "description": "Requests an invoice" },
+  { "op": "addStep", "view": "checkout", "from": "billing", "to": "stripe", "description": "Charges the card" },
+  { "op": "updateView", "view": "checkout", "renderAs": "sequence" }
 ] }
 ```
 
-Ops: `addPerson`, `addSoftwareSystem`, `addContainer`, `addComponent`,
-`addRelationship`, `updateElement`, `updateRelationship` (by id), `deleteElement`,
-`addView`. Fields per op are in the reference. Invalid operations are skipped
-with a warning and exit 0, so read `data.rejected` and `data.skipped`. An op
-with a field it does not take (`tags` on `addContainer`) is rejected, not applied
-without it: tag a new element with an `updateElement` op whose `id` is its `ref`.
-`data.refs` maps each temporary ref to the real id. Use `--dry-run` first.
+Element, relationship, view, step, deployment and style operations are all
+available; fields per op are in [cli-reference.md](./references/cli-reference.md#apply).
+Address relationships by `source` and `destination` (plus `match` with the
+current description for parallel edges), never by `rel-N` id. Model operations
+run first (parents before children, deletes last), then everything else in plan
+order. Every entry gets a status in `data.ops` (`applied`, `skipped` or
+`rejected`, with a reason) and the command exits 0 either way, so read it. A
+field an op does not take, or a wrong value, rejects that op; a skipped op is
+rolled back. `data.refs` maps each ref to its final id or view key. Use
+`--dry-run` first.
 
 ## When the CLI refuses: `LOSSY_FILE` (exit 3)
 
@@ -137,8 +147,12 @@ never refuse (findings appear as `info`).
   `--interaction-style`) are stored as properties in the DSL; see
   [c4hero-conventions.md](./references/c4hero-conventions.md).
 - **Never edit `.c4hero.json` by hand.** It holds view layout (pinned
-  positions, locks) and is written by the app and CLI. The CLI keeps it in sync
-  on rename and remove.
+  positions, locks, sequence rendering) and is written by the app and CLI. The
+  CLI keeps it in sync on rename and remove.
+- **Sequence diagrams.** Draw a dynamic view as a sequence diagram with
+  `view update <key> --render-as sequence`, and order its lifelines with
+  `--sequence-order a,b,c` (elements in the view's steps). `export` renders
+  the view that way.
 - New elements get no position; c4hero lays them out when the view is opened.
 
 ## Export
@@ -154,10 +168,10 @@ the `.dsl` file. Export never modifies the workspace.
 
 - Removing a deployment environment is not supported (`deploy remove` removes
   nodes, instances and infrastructure, not an environment). Hand-edit the DSL.
-- `add container`, `add component`, `move` and `apply` `addView` can create a
-  view automatically. It gets a readable key (`<scopeId>-container`,
-  `<scopeId>-component`, `landscape`, ...), reported in `data.renamedViews`;
-  use `views` to see all keys.
+- `add container`, `add component`, `move` and the element adds in `apply` can
+  create a view automatically. It gets a readable key (`<scopeId>-container`,
+  `<scopeId>-component`, ...), reported in `data.renamedViews`; use `views` to
+  see all keys. Later operations in the same plan can already use that key.
 - The CLI never computes layout; only export renders one.
 
 ## Modeling quality

@@ -13,7 +13,7 @@ Focus: `$ARGUMENTS`. If empty, cover the whole repository.
 1. Run `c4hero list --pretty` to capture the current model. If no workspace exists, say so and ask whether to `c4hero init` one.
 2. Follow `model-from-codebase` to discover services, data stores, queues and external APIs, and diff them against the model.
 3. Present the proposed changes and wait for the user's confirmation before writing. Treat removals as destructive and confirm them separately.
-4. Apply confirmed changes through `c4hero apply --plan <file.json>`, as the skill describes.
+4. Apply confirmed changes through `c4hero apply --plan <file.json>`, as the skill describes. Stale relationships are removed with `deleteRelationship` (by `source` and `destination`) in the same plan. Read `data.ops` and report any skipped or rejected entry with its reason.
 5. Run `c4hero check` and report changed ids and the result.
 
 For a large repository (many services or deployables), suggest delegating this to the `architecture-modeler` agent so the discovery output stays out of this conversation.

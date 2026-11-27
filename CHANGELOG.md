@@ -56,14 +56,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relationships copy `'src->dst' --match "<description>"`. The plugin's
   modeling skill tells agents to use pasted references as-is.
 
+- **Sequence diagrams from the CLI.** `c4hero view update <key> --render-as
+  sequence` draws a dynamic view as a sequence diagram, and `--sequence-order
+  a,b,c` sets its lifeline order, so agents can produce (and `c4hero export`
+  can render) sequence diagrams without touching the sidecar. `c4hero views`
+  reports each view's `renderAs` and `sequenceOrder`.
+- **`c4hero apply` plans cover the whole model.** New plan operations:
+  `updateRelationship` and `deleteRelationship` addressed by source and
+  destination (plus `match` for parallel edges) instead of unstable `rel-N`
+  ids; `addView` for all six view types with a `ref` later operations can use;
+  `updateView` (contents, layout, title, sequence rendering); `addStep`;
+  `addDeploymentEnvironment`, `addDeploymentNode`, `addInfrastructureNode`
+  and `addInstance`; `setElementStyle` and `setRelationshipStyle`. Element adds
+  take `tags`, `status` and `owner`, and `addRelationship` takes
+  `interactionStyle`, `lineStyle` and `tags`. Each operation behaves like its
+  CLI command. A plan is validated up front, an operation that fails is rolled
+  back and skipped with its reason while the rest applies, and `data.ops`
+  reports every entry in plan order.
+
 ### Fixed
 
 - **Claude Code plugin 0.2.0.** The version is bumped so installed copies pick
   up the plugin changes made since 0.1.0. `c4hero apply --plan` now rejects an
-  operation that carries a field it does not take, such as `tags` on
-  `addContainer`, and says which field and what to use instead. Before, the
-  field was dropped without a warning. Every rejected operation now gives its
-  reason in place of "invalid operation". `c4hero export` with a missing export
+  operation that carries a field it does not take, such as `technology` on
+  `addPerson`, and names the field. Before, the field was dropped without a
+  warning. Every rejected operation now gives its reason in place of "invalid
+  operation". `c4hero export` with a missing export
   viewer now fails with `EXPORT_ENV` and says how to fix it, in place of an
   `INTERNAL` error. The `architecture-modeler` agent now preloads the
   `model-from-codebase` and `structurizr-dsl` skills it is told to use. The

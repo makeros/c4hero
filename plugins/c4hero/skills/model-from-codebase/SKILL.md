@@ -85,8 +85,7 @@ Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are l
     { "op": "addSoftwareSystem", "ref": "stripe", "name": "Stripe", "description": "Card payments", "external": true },
     { "op": "addContainer", "ref": "web", "parent": "shop", "name": "Web App", "description": "Storefront SPA", "technology": "React" },
     { "op": "addContainer", "ref": "api", "parent": "shop", "name": "Orders API", "description": "Checkout logic", "technology": "Node.js, Express" },
-    { "op": "addContainer", "ref": "db", "parent": "shop", "name": "Orders Database", "description": "Stores orders", "technology": "PostgreSQL" },
-    { "op": "updateElement", "id": "db", "tags": ["Database"] },
+    { "op": "addContainer", "ref": "db", "parent": "shop", "name": "Orders Database", "description": "Stores orders", "technology": "PostgreSQL", "tags": ["Database"] },
     { "op": "addRelationship", "source": "customer", "destination": "web", "description": "Browses and orders", "technology": "HTTPS" },
     { "op": "addRelationship", "source": "web", "destination": "api", "description": "Calls", "technology": "JSON/HTTPS" },
     { "op": "addRelationship", "source": "api", "destination": "db", "description": "Reads and writes orders", "technology": "SQL" },
@@ -96,21 +95,24 @@ Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are l
 }
 ```
 
-Ops: `addPerson`, `addSoftwareSystem` (`external`), `addContainer`/`addComponent` (`parent`,
-`technology`), `addRelationship` (`source`, `destination`), `updateElement` (`id`, plus `name`,
-`description`, `technology`, `location`, `tags` (added), `status`, `owner`), `updateRelationship`,
-`deleteElement`, `addView` (`viewType`, `scope`, `title`). Order is free within dependencies: a `ref`
-may be used by operations that follow its definition. Existing elements are addressed by real id.
-An op with a field it does not take (for example `tags` on `addContainer`) is rejected with the
-reason in `data.rejected`; tag, status and owner go in an `updateElement` op on the new `ref`.
+Ops used here: `addPerson`, `addSoftwareSystem` (`external`), `addContainer`/`addComponent`
+(`parent`, `technology`), all with optional `tags`, `status` and `owner`; `addRelationship`
+(`source`, `destination`, optional `interactionStyle`, e.g. `Asynchronous` for queues and
+events); `updateElement`, `deleteElement`; `updateRelationship` and `deleteRelationship` (by
+`source` and `destination`, plus `match` for parallel edges); `addView` (`viewType`, `scope`,
+`title`). The plan format also covers dynamic steps, deployment and styles; see the
+`c4hero-modeling` CLI reference. Order is free within dependencies: a `ref` may be used by
+operations that follow its definition. Existing elements are addressed by real id. Read
+`data.ops` after applying: a rejected or skipped entry says why.
 
 ## Step 5: Update mode
 
 1. Read the current model: `list`, `graph`, `views`, `show <id>` for anything near a change.
 2. Match discovered units to existing elements by name and technology, not by position.
 3. Propose: new elements and relationships (`add*`), changed technology or description
-   (`updateElement`), and, as questions, elements that no longer appear in the code
-   (candidates for `status: "Deprecated"` or removal).
+   (`updateElement`, `updateRelationship`), and, as questions, elements and relationships
+   that no longer appear in the code (candidates for `status: "Deprecated"`, `deleteElement`
+   or `deleteRelationship`).
 4. After confirmation, apply as in Step 4 using existing ids as `parent`/`source`/`destination`.
    Run `check` at the end.
 
