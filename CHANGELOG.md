@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.9.0: `/c4hero:review-model` scores the model and
+  asks what it cannot know.** The review opens with the model health from
+  `c4hero check` (filled names, descriptions, technologies and relationship
+  labels). After the findings it asks you, one question at a time with
+  suggested answers, for missing element descriptions, owners and statuses:
+  description drafts built from the model and code, owners already in the
+  model or in `CODEOWNERS`, and the status values. Owner and status are asked
+  once per software system. Your answers are applied in one `apply` plan,
+  nothing is written for a skipped question, and the review ends with the
+  health before and after. `c4hero list` now includes `status`, `owner` and
+  `external` when they are set.
 - **Claude Code plugin 0.8.0: `/c4hero:review-model` looks at the rendered
   views.** After the rule review it exports the in-scope views to PNG in one
   call and reads the images for crowded views, crossing or overlapping edges,
