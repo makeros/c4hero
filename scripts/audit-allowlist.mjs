@@ -22,16 +22,8 @@ const THRESHOLD = SEVERITY_RANK[AUDIT_LEVEL]
  * changed usage assumption means the entry should go.
  */
 const ALLOWLIST = {
-  'GHSA-mh99-v99m-4gvg': {
-    package: 'brace-expansion',
-    reason:
-      'DoS via unbounded brace expansion. Only a dev/build-time transitive ' +
-      '(minimatch <- glob/eslint/rollup); never bundled or shipped to users. ' +
-      'The sole patched release (5.0.8) is ESM-only and breaks the CJS ' +
-      'consumers that pull the vulnerable 1.x/2.x lines ("expand is not a ' +
-      'function"); no backport exists. Re-check when a CJS-compatible patch ships.',
-    review: '2026-10-01',
-  },
+  // Entry shape:
+  // 'GHSA-xxxx-xxxx-xxxx': { package: 'name', reason: 'why it does not apply', review: 'YYYY-MM-DD' },
 }
 
 function runAudit() {
