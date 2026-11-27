@@ -42,11 +42,11 @@ Out of scope: writing changes back into included files (mutating commands keep r
 
 ## Tasks
 
-- [ ] Resolve local `!include` (files and directories) for read-only sessions
-- [ ] Keep mutating commands refusing such files with LOSSY_FILE
-- [ ] Check an included fragment through the workspace that includes it; auto-discover a split workspace's root
-- [ ] Remove the skip from the post-edit and Stop hooks
-- [ ] Fixture tests, docs, rebuild the bundle
+- [x] Resolve local `!include` (files and directories) for read-only sessions
+- [x] Keep mutating commands refusing such files with LOSSY_FILE
+- [x] Check an included fragment through the workspace that includes it; auto-discover a split workspace's root
+- [x] Remove the skip from the post-edit and Stop hooks
+- [x] Fixture tests, docs, rebuild the bundle
 
 ## Notes
 
