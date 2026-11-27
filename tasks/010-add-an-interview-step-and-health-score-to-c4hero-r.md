@@ -1,7 +1,7 @@
 ---
 title: "Add an interview step and health score to /c4hero:review-model"
 id: "010"
-status: in-progress
+status: completed
 priority: medium
 type: improvement
 tags: ["plugin", "command"]
@@ -20,6 +20,7 @@ verify:
   - type: assert
     check: "Answers are applied in one `apply` plan and the health percentage rises"
 owner: dev-1
+completed_at: 2026-11-27
 ---
 
 # Add an interview step and health score to /c4hero:review-model
