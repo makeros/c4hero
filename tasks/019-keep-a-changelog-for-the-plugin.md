@@ -41,7 +41,7 @@ Out of scope: automating releases.
 
 - [x] Write `plugins/c4hero/CHANGELOG.md` from the app changelog and git history
 - [ ] Document the release steps
-- [ ] Extend `check-plugin-version.mjs`
+- [x] Extend `check-plugin-version.mjs`
 - [ ] Link the changelog from the plugin README
 
 ## Notes

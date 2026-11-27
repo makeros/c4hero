@@ -160,7 +160,7 @@ jobs:
         run: node scripts/check-skill-dsl-examples.mjs
       - name: Validate plan examples in the plugin skills
         run: node scripts/check-skill-plan-examples.mjs
-      - name: Fail if the plugin and marketplace versions differ
+      - name: Fail if the plugin versions differ or the plugin changelog lacks the version
         run: node scripts/check-plugin-version.mjs
 
   security:
