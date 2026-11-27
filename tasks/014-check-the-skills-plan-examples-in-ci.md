@@ -1,7 +1,7 @@
 ---
 title: "Check the skills' plan examples in CI"
 id: "014"
-status: in-progress
+status: completed
 priority: high
 type: chore
 tags: ["plugin", "ci"]
@@ -18,6 +18,7 @@ verify:
     run: "node scripts/check-skill-plan-examples.mjs"
   - type: assert
     check: "Adding `\"bogus\": 1` to a plan example makes the script exit 1 naming the file and line"
+completed_at: 2026-11-27
 ---
 
 # Check the skills' plan examples in CI
