@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 // \0rolldown/runtime.js
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -11664,7 +11665,7 @@ async function startStaticServer(dir) {
 /** Hard time budget per view; a batch of n views gets n times this. */
 var HARD_TIMEOUT_MS = 6e4;
 var POLL_MS = 100;
-var defaultDeps = {
+var defaultExportDeps = {
 	candidates: () => listCandidates(process.platform, systemProbe()),
 	launch: launchBrowser,
 	openPage,
@@ -11984,7 +11985,335 @@ function createExportCommand(deps) {
 		}
 	};
 }
-var exportCommands = [createExportCommand(defaultDeps)];
+var exportCommands = [createExportCommand(defaultExportDeps)];
+// src/cli/commands/overview.ts
+var VERSION$1 = "0.4.0";
+var DEFAULT_DIR = "docs/architecture";
+var PAGE = "README.md";
+var IMAGES = "images";
+var START_RE = /<!-- c4hero:overview fingerprint=([0-9a-f]+) -->/;
+var END = "<!-- /c4hero:overview -->";
+var VIEW_TYPE = {
+	systemLandscape: "System Landscape",
+	systemContext: "System Context",
+	container: "Container",
+	component: "Component",
+	dynamic: "Dynamic",
+	deployment: "Deployment"
+};
+function readExisting(page) {
+	if (!existsSync(page)) return null;
+	const text = readFileSync(page, "utf8");
+	const start = START_RE.exec(text);
+	const end = start ? text.indexOf(END, start.index) : -1;
+	if (!start || end === -1) return {
+		before: text,
+		after: "",
+		fingerprint: null,
+		images: [],
+		hasBlock: false
+	};
+	const images = [...text.slice(start.index, end).matchAll(/\]\((images\/[^)\s]+)\)/g)].map((m) => decodeURI(m[1]));
+	return {
+		before: text.slice(0, start.index),
+		after: text.slice(end + 25),
+		fingerprint: start[1],
+		images,
+		hasBlock: true
+	};
+}
+/** Changes whenever a re-export could render differently: the CLI version,
+*  the export viewer build (its index.html names content-hashed assets), the
+*  export options and the workspace files. */
+function fingerprintOf(file, viewerDir, format, theme) {
+	const sidecar = path.join(path.dirname(file), sidecarName(path.basename(file)));
+	const viewerIndex = path.join(viewerDir, "index.html");
+	const hash = createHash("sha256");
+	for (const part of [
+		VERSION$1,
+		format,
+		theme
+	]) hash.update(`${part}\0`);
+	for (const part of [
+		viewerIndex,
+		file,
+		sidecar
+	]) {
+		if (existsSync(part)) hash.update(readFileSync(part));
+		hash.update("\0");
+	}
+	return hash.digest("hex");
+}
+/** Table rows for the elements a view shows, model elements and deployment elements alike. */
+function rowsOf(ws, view) {
+	const deployment = /* @__PURE__ */ new Map();
+	for (const env of ws.model.deploymentEnvironments ?? []) {
+		if (view.type === "deployment" && view.environment && env.name !== view.environment) continue;
+		walkDeploymentNodes(env, (node) => {
+			deployment.set(node.id, {
+				rank: 4,
+				id: node.id,
+				name: node.name,
+				type: "Deployment Node",
+				technology: node.technology,
+				description: node.description,
+				owner: node.owner,
+				status: node.status,
+				documents: node.documents ?? []
+			});
+			for (const infra of node.infrastructureNodes) deployment.set(infra.id, {
+				rank: 5,
+				id: infra.id,
+				name: infra.name,
+				type: "Infrastructure Node",
+				technology: infra.technology,
+				description: infra.description,
+				owner: infra.owner,
+				status: infra.status,
+				documents: infra.documents ?? []
+			});
+			for (const inst of [...node.containerInstances, ...node.softwareSystemInstances]) {
+				const of = findElementHelper(ws, inst.type === "containerInstance" ? inst.containerId : inst.softwareSystemId);
+				if (!of) continue;
+				const type = inst.type === "containerInstance" ? "Container instance" : "Software System instance";
+				const technology = of.type === "container" ? of.technology : void 0;
+				deployment.set(inst.id, {
+					rank: 6,
+					id: inst.id,
+					name: `${of.name} (on ${node.name})`,
+					type,
+					technology,
+					description: of.description,
+					owner: of.owner,
+					status: of.status,
+					documents: of.documents ?? []
+				});
+			}
+		});
+	}
+	const rows = [];
+	for (const { id } of view.elements) {
+		const el = findElementHelper(ws, id);
+		if (!el) {
+			const row = deployment.get(id);
+			if (row) rows.push(row);
+			continue;
+		}
+		const external = (el.type === "person" || el.type === "softwareSystem") && el.location === "External";
+		const label = {
+			person: "Person",
+			softwareSystem: "Software System",
+			container: "Container",
+			component: "Component"
+		}[el.type];
+		const rank = {
+			person: 0,
+			softwareSystem: 1,
+			container: 2,
+			component: 3
+		}[el.type];
+		const technology = el.type === "container" || el.type === "component" ? el.technology : void 0;
+		rows.push({
+			rank,
+			id: el.id,
+			name: el.name,
+			type: external ? `${label} (external)` : label,
+			technology,
+			description: el.description,
+			owner: el.owner,
+			status: el.status,
+			documents: el.documents ?? []
+		});
+	}
+	return rows.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "en") || a.id.localeCompare(b.id, "en"));
+}
+/** A table cell: one line, pipes escaped. */
+var cell = (text) => (text ?? "").trim().replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+/** An inline markdown link target, safe for spaces and parentheses. */
+var href = (p) => encodeURI(p).replace(/\(/g, "%28").replace(/\)/g, "%29");
+function scopeOf(ws, view) {
+	const id = view.containerId ?? view.softwareSystemId;
+	if (id) return findElementHelper(ws, id)?.name ?? id;
+	return view.environment ?? null;
+}
+function renderBlock(ws, opts) {
+	const pageDir = path.posix.dirname(opts.pagePath);
+	const views = allViewsOf(ws);
+	const lines = [
+		`<!-- c4hero:overview fingerprint=${opts.fingerprint} -->`,
+		"",
+		`_Generated by c4hero from \`${opts.dslPath}\`. Everything between the \`c4hero:overview\` comments is rewritten on each run: edit the model, then run \`/c4hero:docs\` again._`,
+		""
+	];
+	if (ws.description?.trim()) lines.push(ws.description.trim(), "");
+	views.forEach((view, i) => {
+		const outcome = opts.outcomes[i];
+		const scope = scopeOf(ws, view);
+		lines.push(`## ${outcome.title}`, "");
+		lines.push(`${VIEW_TYPE[view.type]} view \`${view.key}\`${scope ? ` of ${scope}` : ""}.`, "");
+		if (view.description?.trim()) lines.push(view.description.trim(), "");
+		if (outcome.image) lines.push(`![${outcome.title}](${href(outcome.image)})`, "");
+		else lines.push(`_The diagram could not be rendered: ${outcome.reason ?? "unknown reason"}_`, "");
+		const rows = rowsOf(ws, view);
+		if (rows.length === 0) {
+			lines.push("_No elements._", "");
+			return;
+		}
+		lines.push("| Element | Type | Technology | Description | Owner | Status | Documents |");
+		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+		for (const r of rows) {
+			const docs = r.documents.filter((d) => d.path !== opts.pagePath).map((d) => `[${cell(d.title || d.path).replace(/[[\]]/g, "\\$&")}](${href(path.posix.relative(pageDir, d.path))})`).join(", ");
+			lines.push(`| ${[
+				r.name,
+				r.type,
+				r.technology,
+				r.description,
+				r.owner,
+				r.status
+			].map(cell).join(" | ")} | ${docs} |`);
+		}
+		lines.push("");
+	});
+	lines.push(END);
+	return lines.join("\n");
+}
+/** True when any element or relationship links `pagePath`. */
+function isLinked(ws, pagePath) {
+	let linked = ws.model.relationships.some((r) => r.documents?.some((d) => d.path === pagePath));
+	forEachElementHelper(ws, (el) => linked ||= el.documents?.some((d) => d.path === pagePath) ?? false);
+	return linked;
+}
+function createOverviewCommand(deps) {
+	const exporter = createExportCommand(deps);
+	return {
+		name: "overview",
+		summary: "Write an architecture overview page: every view as an image plus a table of its elements",
+		flags: { values: [
+			"dir",
+			"format",
+			"theme"
+		] },
+		usage: `overview [--dir <dir, default ${DEFAULT_DIR}>] [--format png|svg, default png] [--theme light|dark] [--file <dsl>]`,
+		async run(args, ctx) {
+			const format = flag(args, "format") ?? "png";
+			if (format !== "png" && format !== "svg") throw new CliFailure("USAGE", "--format must be png or svg");
+			const theme = flag(args, "theme") ?? "light";
+			if (theme !== "light" && theme !== "dark") throw new CliFailure("USAGE", "--theme must be light or dark");
+			const file = discoverWorkspace({
+				file: flag(args, "file"),
+				cwd: ctx.cwd
+			});
+			const ws = openSession(file, { force: true }).workspace();
+			const root = projectRootFor(file);
+			const dirFlag = flag(args, "dir");
+			const dir = dirFlag !== void 0 ? path.resolve(ctx.cwd, dirFlag) : path.join(root, DEFAULT_DIR);
+			const shown = dirFlag ?? DEFAULT_DIR;
+			if (!isInsideRoot(root, dir) || !isInsideRootReal(root, dir)) throw new CliFailure("USAGE", `--dir '${shown}' resolves outside the project root ${root}.`);
+			const pagePath = path.relative(root, path.join(dir, PAGE)).split(path.sep).join("/");
+			const problem = docPathProblem(pagePath);
+			if (problem) throw new CliFailure("USAGE", `--dir '${shown}' cannot hold the page: ${problem}.`);
+			if (existsSync(dir) && !statSync(dir).isDirectory()) throw new CliFailure("USAGE", `--dir '${shown}' exists and is not a directory.`);
+			const views = allViewsOf(ws);
+			if (views.length === 0) throw new CliFailure("USAGE", "The workspace has no views to document.");
+			const page = path.join(dir, PAGE);
+			const imagesDir = path.join(dir, IMAGES);
+			const existing = readExisting(page);
+			const fingerprint = fingerprintOf(file, deps.viewerDir(), format, theme);
+			const reuse = existing?.fingerprint === fingerprint;
+			const imageOf = (key) => path.join(imagesDir, `${key}.${format}`);
+			const stale = views.map((v) => v.key).filter((k) => !reuse || !existsSync(imageOf(k)));
+			const warnings = [];
+			const exported = /* @__PURE__ */ new Set();
+			const failed = /* @__PURE__ */ new Map();
+			let browser = null;
+			if (stale.length > 0) {
+				const exportArgs = {
+					command: "export",
+					positionals: [],
+					flags: {
+						views: [stale.join(",")],
+						format: [format],
+						theme: [theme],
+						"out-dir": [imagesDir],
+						file: [file]
+					},
+					pretty: false
+				};
+				const result = await exporter.run(exportArgs, ctx);
+				const data = result.data;
+				for (const e of data.exported) exported.add(e.view);
+				for (const f of data.failed) failed.set(f.view, f.reason);
+				browser = data.browser;
+				warnings.push(...result.warnings);
+			}
+			const outcomes = views.map((v) => {
+				const title = v.title?.trim() || v.key;
+				const image = `${IMAGES}/${v.key}.${format}`;
+				if (failed.has(v.key)) return {
+					key: v.key,
+					title,
+					image: null,
+					rendered: "failed",
+					reason: failed.get(v.key)
+				};
+				return {
+					key: v.key,
+					title,
+					image,
+					rendered: exported.has(v.key) ? "exported" : "reused"
+				};
+			});
+			for (const o of outcomes) if (o.rendered === "failed") warnings.push(`View '${o.key}' could not be rendered: ${o.reason}`);
+			const current = new Set(outcomes.flatMap((o) => o.image ? [o.image] : []));
+			const candidates = /* @__PURE__ */ new Set([...existing?.images ?? [], ...outcomes.filter((o) => !o.image).map((o) => `${IMAGES}/${o.key}.${format}`)]);
+			const removedImages = [];
+			for (const rel of [...candidates].sort()) {
+				const abs = path.join(dir, rel);
+				if (current.has(rel) || !isInsideRoot(imagesDir, abs) || !existsSync(abs)) continue;
+				rmSync(abs, { force: true });
+				removedImages.push(path.relative(root, abs).split(path.sep).join("/"));
+			}
+			const block = renderBlock(ws, {
+				fingerprint,
+				dslPath: path.relative(root, file).split(path.sep).join("/"),
+				pagePath,
+				outcomes
+			});
+			let text;
+			if (existing?.hasBlock) text = existing.before + block + existing.after;
+			else if (existing) {
+				text = `${existing.before.replace(/\s*$/, "")}\n\n${block}\n`;
+				warnings.push(`${pagePath} had no c4hero:overview block; the generated block was appended and the rest of the file kept.`);
+			} else text = `# ${ws.name?.trim() || path.basename(file, path.extname(file))} architecture\n\n${block}\n`;
+			const written = existing === null || readFileSync(page, "utf8") !== text;
+			if (written) {
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(page, text);
+			}
+			if (!isLinked(ws, pagePath)) warnings.push(`No element links to ${pagePath}; link it with: c4hero link-doc <system> --path ${pagePath} --title "Architecture overview"`);
+			return {
+				ok: true,
+				command: "overview",
+				file,
+				data: {
+					page,
+					pagePath,
+					written,
+					fingerprint,
+					reused: reuse,
+					views: outcomes.map((o) => ({
+						...o,
+						image: o.image ? path.posix.join(path.posix.dirname(pagePath), o.image) : null
+					})),
+					removedImages,
+					browser
+				},
+				warnings
+			};
+		}
+	};
+}
+var overviewCommands = [createOverviewCommand(defaultExportDeps)];
 // src/cli/commands/read.ts
 var ELEMENT_TYPES = [
 	"person",
@@ -14330,7 +14659,8 @@ var COMMANDS = [
 	...viewCommands,
 	...dynamicCommands,
 	...deploymentCommands,
-	...exportCommands
+	...exportCommands,
+	...overviewCommands
 ];
 // src/cli/help.ts
 var GLOBAL_FLAGS = [
