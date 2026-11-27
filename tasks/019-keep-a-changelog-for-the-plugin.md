@@ -17,6 +17,7 @@ verify:
     run: "node scripts/check-plugin-version.mjs"
   - type: bash
     run: "grep -q '## \\[0.2.0\\]' plugins/c4hero/CHANGELOG.md"
+owner: dev-1
 ---
 
 # Keep a changelog for the plugin
