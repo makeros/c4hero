@@ -25,9 +25,9 @@ Do not invoke the `implement-task` skill: its `SKILL.md` is the orchestrator's p
 | MUST | Append the implementation plan to the task file and commit it before writing code. |
 | MUST | Commit each meaningful step, and add a worklog entry for each decision, deviation from the plan, blocker and finished step. |
 | MUST | Before asking for review: everything committed, `git status` clean, `npm run check` passed, `taskmd verify $ID` run and every Evidence item checked. |
-| MUST | Ask the user with AskUserQuestion, here in this pane, for any decision that is theirs: the review, and a plan that cannot reach the Goal or outgrows `effort`. |
+| MUST | Ask the user with AskUserQuestion, here in this pane, for any decision that is theirs: the review, and a plan that cannot reach the Goal or outgrows `effort`. The only exception is the review of a change that meets every condition under "Merge without asking" in `review-and-merge.md`. |
 | MUST | If a herdr or git command fails, show its error and stop. Never add `--force` or `--trust-repository` on your own. |
-| NEVER | Mark the task `completed` or merge into `main` before the user picks "Approve". |
+| NEVER | Mark the task `completed` or merge into `main` before the user picks "Approve", unless every condition under "Merge without asking" holds. If you are not confident the merge is safe, ask. |
 | NEVER | Push, force-push, or rewrite `main`. Merge only with `--ff-only`. Never `git add -f`, never `git branch -D`. |
 | NEVER | Remove this worktree, close this herdr workspace or pane, or delete `BRANCH`. That is the orchestrator's cleanup. |
 
@@ -36,7 +36,7 @@ Do not invoke the `implement-task` skill: its `SKILL.md` is the orchestrator's p
 | Reference | Load when | Covers |
 | --- | --- | --- |
 | [Plan, commits and worklog](./plan-commits-worklog.md) | Before step 2 | The plan section format, commit messages, what goes in the worklog |
-| [Review and merge](./review-and-merge.md) | Before step 4 | The review summary, the three review answers, conflict handling, the merge |
+| [Review and merge](./review-and-merge.md) | Before step 4 | When you may merge without asking, the review summary, the three review answers, conflict handling, the merge |
 
 ## Procedure
 
@@ -61,12 +61,15 @@ says. Run the checks the plan names as you go; finish with `npm run check` and
 `taskmd verify $ID`. Commit everything, including the task file and
 `tasks/.worklogs/$ID.md`.
 
-**Step 4. Review.** Read `./review-and-merge.md` now. Show the review summary, then ask
-with AskUserQuestion: **Approve**, **Request changes**, **Chat about the
-implementation**. Request changes → implement them (step 3 rules), then ask again. Chat
-→ answer and discuss, then ask again. Loop until Approve.
+**Step 4. Review.** Read `./review-and-merge.md` now. Check its "Merge without asking"
+conditions. If every one holds, show the review summary with the reasons and go to step 5
+without asking. Otherwise show the summary, then ask with AskUserQuestion: **Approve**,
+**Request changes**, **Chat about the implementation**. Request changes → implement them
+(step 3 rules), then ask again. Chat → answer and discuss, then ask again. Loop until
+Approve.
 
-**Step 5. Complete and merge** (only after Approve), as the reference describes:
+**Step 5. Complete and merge** (only after Approve, or when every "Merge without asking"
+condition holds), as the reference describes:
 1. In `WT`: `taskmd set $ID --done`, worklog entry, commit
    `chore(tasks): complete $ID <title>`.
 2. Check `ROOT` is on `main` with no uncommitted changes to tracked files.
@@ -81,7 +84,7 @@ implementation**. Request changes → implement them (step 3 rules), then ask ag
 herdr agent prompt "$ORCH_PANE" "/implement-task cleanup $ID $OLD_MAIN"
 ```
 - Success: tell the user that `main` now has the work (`git log --oneline $OLD_MAIN..main`),
-  that nothing was pushed, and that the orchestrator is removing this worktree, which
+  whether you merged without asking, that nothing was pushed, and that the orchestrator is removing this worktree, which
   closes this pane. Then end your turn and run nothing more.
 - Any error (`agent_not_found`, `agent_blocked`, other): tell the user to run
   `/implement-task cleanup $ID $OLD_MAIN` in a Claude session in `ROOT`, then end your

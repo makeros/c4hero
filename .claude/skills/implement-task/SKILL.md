@@ -1,6 +1,6 @@
 ---
 name: implement-task
-description: "Implements one pending taskmd task from tasks/ end to end through a second Claude agent: takes a task id or \"next\", creates a herdr worktree, starts an implementer agent in that worktree's pane and briefs it. The implementer appends an implementation plan, implements with commits and worklog entries, runs the review with the user in its pane and, on approval, completes the task and fast-forwards main; it then hands back here and this session removes the worktree. Use when asked to implement, build or do a task, or to work on the next task."
+description: "Implements one pending taskmd task from tasks/ end to end through a second Claude agent: takes a task id or \"next\", creates a herdr worktree, starts an implementer agent in that worktree's pane and briefs it. The implementer appends an implementation plan, implements with commits and worklog entries, runs the review with the user in its pane (skipped only when tests and evidence leave no doubt the merge is safe) and, on approval, completes the task and fast-forwards main; it then hands back here and this session removes the worktree. Use when asked to implement, build or do a task, or to work on the next task."
 when_to_use: "Trigger on: '/implement-task 012', '/implement-task next', '/implement-task cleanup 012', 'implement task 012', 'do task 007', 'work on the next task', 'pick up the next task and build it'. Not for changing a task's fields or status alone (taskmd skill) or adding a task (add-task)."
 argument-hint: "<task-id | next | cleanup <task-id> [old-main]>"
 ---
@@ -16,7 +16,7 @@ Takes one task from `tasks/` from `pending` to merged on `main`, with two agents
 | Agent | Runs in | Does |
 | --- | --- | --- |
 | Orchestrator (this session) | The main checkout | Picks the task, creates the herdr worktree, starts the implementer in it and briefs it. Later removes the worktree. |
-| Implementer (a new Claude agent) | The worktree's herdr pane | Follows [implementer.md](./references/implementer.md): plans, implements, reviews with the user in its pane, completes the task, fast-forwards `main`, then sends `/implement-task cleanup <ID> <old-main>` back here. |
+| Implementer (a new Claude agent) | The worktree's herdr pane | Follows [implementer.md](./references/implementer.md): plans, implements, reviews with the user in its pane (or merges without asking when every safe-merge condition holds), completes the task, fast-forwards `main`, then sends `/implement-task cleanup <ID> <old-main>` back here. |
 
 An agent cannot remove the worktree it runs in, so cleanup comes back to the orchestrator.
 Task fields and status changes outside this flow are the `taskmd` skill; new tasks are
@@ -110,7 +110,10 @@ herdr agent prompt "$AGENT" "You are the implementer for task $ID. Read .claude/
 - The implementer now plans and implements. It asks its questions and the review in its
   own pane, which Herd marks as blocked: switch to that workspace to follow it, answer
   and review.
-- After Approve it fast-forwards `main` and sends `/implement-task cleanup $ID <old-main>`
+- It merges without asking only when it is confident the merge is safe: tests cover the
+  change, every Evidence item is proved by a pass/fail check, and nothing is left open.
+  Otherwise it asks for review.
+- After Approve, or a merge without asking, it fast-forwards `main` and sends `/implement-task cleanup $ID <old-main>`
   to this session. If this session is gone, run that command in any Claude session in
   `ROOT`.
 - Until then keep `ROOT` on `main` with no uncommitted changes to tracked files; the

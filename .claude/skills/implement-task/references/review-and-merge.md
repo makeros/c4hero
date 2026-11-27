@@ -13,6 +13,24 @@ All of these hold, or fix them first:
   item has its proof in hand (command output, test run, exported view, screenshot).
 - The task's `## Tasks` boxes that are done are ticked; the worklog has the step entries.
 
+## Merge without asking
+
+Asking is the default. Skip the review question and go straight to Complete and merge
+only when every condition below holds and you are confident the change is safe on `main`.
+If any condition is in doubt, ask.
+
+| Condition | Holds when |
+| --- | --- |
+| Tests cover the change | Automated tests added or changed on this branch exercise the new or changed behaviour, its edge cases and its failure paths, and would fail if the change were reverted. Checks that pass without touching the change do not count. |
+| Evidence is automated | Every Evidence item holds, and its proof is a pass/fail command or test (`taskmd verify`, `npm run check`), not a screenshot, a rendered view or a judgement call. |
+| Nothing is open | No deviation from the plan beyond implementation detail, no known limit or trade-off the Goal does not already accept, no follow-up the user should weigh before the merge. |
+| Small blast radius | The branch changes no dependencies, no CI or build configuration, no release version, and not this skill's files; it removes no behaviour the task did not ask to remove. |
+| Nobody asked to review | Neither the user nor the task asked for a review, and the user has not joined this one. After a Request changes or Chat round, ask until they pick Approve. |
+| Main rebases cleanly | Run step 3 of Complete and merge now. It ends with no conflict outside `tasks/`, and the checks pass again if it changed anything. |
+
+When all hold: show the review summary with item 6, add a "Self-approved" worklog entry
+giving the same reasons (it goes into the complete commit), and go to Complete and merge.
+
 ## The review summary
 
 Show this in your pane, short, then ask the question:
@@ -22,8 +40,10 @@ Show this in your pane, short, then ask the question:
 3. Evidence: each item with its result and proof. Say plainly if one does not hold.
 4. Commits: `git log --oneline main..HEAD`, and `git diff --stat main...HEAD`.
 5. Anything left open: deviations from the plan, follow-ups, known limits.
+6. Only when merging without asking: "Merging without asking", with one line per
+   condition saying why it holds.
 
-Then AskUserQuestion, one question, three options:
+Unless you are merging without asking, then AskUserQuestion, one question, three options:
 
 | Option | Description to show |
 | --- | --- |
@@ -40,7 +60,8 @@ Then AskUserQuestion, one question, three options:
 
 ## Complete and merge
 
-Only after **Approve**. Everything runs from `WT`; `ROOT` is reached with `git -C`.
+Only after **Approve**, or when every condition under Merge without asking holds.
+Everything runs from `WT`; `ROOT` is reached with `git -C`.
 
 1. **Complete**: `taskmd set <ID> --done`, then `taskmd validate`, a "Completed" worklog
    entry, and commit `chore(tasks): complete <ID> <title>`.
@@ -56,6 +77,9 @@ Only after **Approve**. Everything runs from `WT`; `ROOT` is reached with `git -
      show the conflict and ask.
    - If the rebase changed anything, rerun `npm run check` and `taskmd verify <ID>`;
      failures are fixed and committed on the branch before merging.
+   - Merging without asking, a conflict outside `tasks/` or a failed check here ends it:
+     fix it on the branch, `taskmd set <ID> --status in-progress`, commit, and ask the
+     review question.
 4. **Merge**: `git -C "$ROOT" merge --ff-only "$BRANCH"`. If it refuses, main moved
    again: repeat step 3. Then `git -C "$ROOT" rev-parse HEAD` must equal
    `git rev-parse HEAD`.
