@@ -1,7 +1,7 @@
 ---
 name: taskmd
-description: "Works with this project's tasks in tasks/ through the taskmd CLI: what to work on next, task status and details, starting, updating, verifying and completing a task, and the board or dependency graph. Use when asked what to do next, what is left, about a task's status or fields, to pick up, start, finish, block or cancel a task, or to re-prioritise the backlog. Adding a new task is the add-task skill."
-when_to_use: "Trigger on: 'what's next', 'what is left', 'show the tasks/board/backlog', 'start task 007', 'mark it done', 'is 012 finished', 'change the priority of', 'add a dependency', 'verify the task', a task id such as 004 mentioned in a request."
+description: "Works with this project's tasks in tasks/ through the taskmd CLI: what to work on next, task status and details, starting, updating, verifying and completing a task, and the board or dependency graph. Use when asked what to do next, what is left, about a task's status or fields, to mark a task in progress, finished, blocked or cancelled, or to re-prioritise the backlog. Adding a new task is the add-task skill; implementing one is implement-task."
+when_to_use: "Trigger on: 'what's next', 'what is left', 'show the tasks/board/backlog', 'set 007 to in progress', 'mark it done', 'is 012 finished', 'change the priority of', 'add a dependency', 'verify the task', a task id such as 004 mentioned in a request."
 ---
 
 # Working with tasks (taskmd)
@@ -15,6 +15,8 @@ committed with the code. Field reference: `tasks/TASKMD_SPEC.md`; CLI help:
 
 - **Creating a task** goes through the `add-task` skill (it interviews the user). Use a
   bare `taskmd add` only when the user explicitly asks to skip the interview.
+- **Implementing a task** (worktree, plan, commits, review, merge) is the
+  `implement-task` skill. This skill only changes the task's status and fields.
 - Deleting (`taskmd rm`) or archiving (`taskmd archive`) only on an explicit request.
 
 ## Rules
@@ -54,9 +56,9 @@ taskmd commit-msg <id>                        # conventional commit message for 
 priority and why (dependencies met, priority). For "what is left", run `taskmd list`
 grouped by status, or `taskmd board`.
 
-**Start a task.** `taskmd get <id>`; read its Goal, Evidence, `context` files and
-dependencies. If a dependency is not `completed`, say so and ask before starting. Then
-`taskmd set <id> --status in-progress` and work from the Goal and the `## Tasks` list.
+**Start a task.** To implement it, use `implement-task`. To only mark it started:
+`taskmd get <id>`; if a dependency is not `completed`, say so and ask first. Then
+`taskmd set <id> --status in-progress`.
 
 **Update a task.** Use `taskmd set` for fields it covers. For Goal, Evidence, Tasks or
 Notes, edit the file and keep the sections in the template's order (Context, Goal,

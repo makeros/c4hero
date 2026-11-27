@@ -1,3 +1,4 @@
 dir: ./tasks
+worklogs: true
 web:
   port: 8091
