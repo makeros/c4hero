@@ -42,7 +42,7 @@ Out of scope: other flaky tests; new e2e coverage.
 
 - [x] Reproduce both failures locally
 - [x] Find the commit that broke each (git bisect if needed)
-- [ ] Fix the app or update the test, with the reason
+- [x] Fix the app or update the test, with the reason
 - [ ] Confirm in CI
 
 ## Notes

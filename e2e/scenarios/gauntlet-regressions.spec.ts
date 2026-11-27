@@ -183,6 +183,9 @@ test.describe('10-pass gauntlet regressions', () => {
     await workspace.fillEditableField('Technology', longTech)
     await workspace.page.getByRole('button', { name: 'Interaction style: Asynchronous' }).click()
     await workspace.page.getByRole('button', { name: 'Line style: Orthogonal' }).click()
+    // A selected edge always shows its full label; deselect it so the label
+    // falls back to the compact density this test measures.
+    await workspace.clearSelection()
 
     const titledDescription = workspace.page.locator(`span[title="${longDescription}"]`).first()
     await expect(titledDescription).toBeVisible()
