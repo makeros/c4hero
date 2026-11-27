@@ -1,7 +1,7 @@
 ---
 title: "Fix the two failing e2e tests on main"
 id: "015"
-status: pending
+status: in-progress
 priority: high
 type: bug
 tags: ["ci", "app", "e2e"]
@@ -48,3 +48,20 @@ Out of scope: other flaky tests; new e2e coverage.
 ## Notes
 
 - Source: c4hero plugin review, 2026-11-25.
+
+## Implementation Plan
+
+**Approach.** Both failures reproduce locally and come from intended app changes, so the tests change, not the app. The journey test clicks empty canvas at pane position (30, 180). Since ec386af (view mode toggle) the vertically centred tool rail is tall enough to cover that point, so the AI assistant button takes the click. The gauntlet test reads compact-label `title` spans while its edge is still selected. Since b9e7174 (orthogonal segment drag), edge selection survives edits, and a selected edge renders its label at full density with no `title`. Rejected: shrinking or moving the rail, or dropping the selection after edits. Both behaviours are intended, and the canvas is meant to sit under floating chrome.
+
+**Steps.**
+1. Journey test: replace the three `clickCanvas({ x: 30, y: 180 })` calls with the fixture's `clearSelection()`, which clicks at (20, 20), clear of the rail — `e2e/journeys/collection-workspace-canvas.spec.ts`. Check: `CI=1 npx playwright test e2e/journeys/collection-workspace-canvas.spec.ts --retries=0` passes 3× (`--repeat-each=3`).
+2. Gauntlet test: call `workspace.clearSelection()` after setting the line style, before checking the compact label, and say why in a comment — `e2e/scenarios/gauntlet-regressions.spec.ts`. Check: the spec passes with `--repeat-each=3`.
+3. Record the causes in `## Notes`, run the full e2e suite and `npm run check`, then `taskmd verify 015`.
+4. CI confirmation: CI runs on pushes to main, and the implementer never pushes. After the fast-forward, the user pushes main and the three consecutive CI runs are checked then (see Risks).
+
+**Evidence mapping.**
+- "Both specs pass locally": steps 1–2 (repeated runs) and the full suite in step 3.
+- "Three consecutive CI runs on main": needs pushes to main, which the user does after merge. The review will say this item is still open.
+- "The cause of each failure is written down": step 3 (Notes, with the bisected commits).
+
+**Risks.** (20, 20) could land on other chrome at some viewport. It is already the fixture's shared deselect point and passes in the current layout. CI timing differs from local runs, so I run each spec repeatedly. The full local suite may show unrelated flakes, e.g. `navigation.spec.ts:121`, which failed once in CI run 45981165426. Those are out of scope; I will note them and not fix them.
