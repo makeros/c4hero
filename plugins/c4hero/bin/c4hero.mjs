@@ -100,36 +100,868 @@ function boolFlag(args, name) {
 	return value !== void 0 && value !== "false";
 }
 //#endregion
-//#region src/cli/errors.ts
-/** A failure a command reports as `error` in its CliResult. `code` must be one
-*  of the strings in output.ts's exit-code map. */
-var CliFailure = class extends Error {
-	code;
-	candidates;
-	constructor(code, message, candidates) {
-		super(message);
-		this.name = "CliFailure";
-		this.code = code;
-		this.candidates = candidates;
+//#region src/lib/ai/context.ts
+/** Walk people + systems + containers + components into a flat, ordered list. */
+function flattenElements(ws) {
+	const out = [];
+	for (const p of ws.model.people) out.push({
+		id: p.id,
+		type: "person",
+		name: p.name,
+		description: p.description
+	});
+	for (const sys of ws.model.softwareSystems) {
+		out.push({
+			id: sys.id,
+			type: "softwareSystem",
+			name: sys.name,
+			description: sys.description
+		});
+		for (const c of sys.containers) {
+			out.push({
+				id: c.id,
+				type: "container",
+				name: c.name,
+				description: c.description,
+				technology: c.technology,
+				parentId: sys.id,
+				parentName: sys.name
+			});
+			for (const comp of c.components) out.push({
+				id: comp.id,
+				type: "component",
+				name: comp.name,
+				description: comp.description,
+				technology: comp.technology,
+				parentId: c.id,
+				parentName: c.name
+			});
+		}
 	}
-	toCliError() {
+	return out;
+}
+/** True for an absent or whitespace-only string (missing name/description/tech). */
+function isBlank(value) {
+	return !value || value.trim().length === 0;
+}
+/** Relationships whose description is empty. */
+function relationshipsMissingDescription(ws) {
+	return ws.model.relationships.filter((r) => isBlank(r.description));
+}
+//#endregion
+//#region src/lib/guards.ts
+function isRecord(value) {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function isFiniteNumber(value) {
+	return typeof value === "number" && Number.isFinite(value);
+}
+function isStringArray$1(value) {
+	return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+function isRecordOf(value, guard) {
+	return isRecord(value) && Object.values(value).every(guard);
+}
+//#endregion
+//#region src/lib/logger.ts
+var LEVEL_PRIORITY = {
+	debug: 0,
+	info: 1,
+	warn: 2,
+	error: 3
+};
+var minLevel = "warn";
+var transports = [];
+/** Per-session correlation ID for grouping a user's events in external transports. */
+var sessionId = (() => {
+	try {
+		const g = globalThis;
+		if (g.crypto?.randomUUID) return g.crypto.randomUUID();
+		if (g.crypto?.getRandomValues) {
+			const bytes = /* @__PURE__ */ new Uint8Array(8);
+			g.crypto.getRandomValues(bytes);
+			return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+		}
+	} catch {}
+	return Math.random().toString(36).slice(2, 18);
+})();
+function consoleTransport(entry) {
+	const prefix = `[c4hero][${entry.component}]`;
+	const consoleFn = entry.level === "error" ? console.error : entry.level === "warn" ? console.warn : entry.level === "info" ? console.info : console.debug;
+	if (entry.data !== void 0) consoleFn(prefix, entry.message, entry.data);
+	else consoleFn(prefix, entry.message);
+}
+function emit(entry) {
+	if (LEVEL_PRIORITY[entry.level] < LEVEL_PRIORITY[minLevel]) return;
+	consoleTransport(entry);
+	for (const transport of transports) try {
+		transport(entry);
+	} catch {}
+}
+/** Create a namespaced logger. The `component` string is included in every log entry
+*  so you can filter by source in the console or in your transport. */
+function createLogger(component) {
+	function log(level, message, data) {
+		emit({
+			level,
+			component,
+			message,
+			data,
+			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+			sessionId
+		});
+	}
+	return {
+		debug: (message, data) => log("debug", message, data),
+		info: (message, data) => log("info", message, data),
+		warn: (message, data) => log("warn", message, data),
+		error: (message, data) => log("error", message, data)
+	};
+}
+//#endregion
+//#region src/lib/ai/schema.ts
+/** Valid lifecycle status values (mirrors ElementStatus). */
+var ELEMENT_STATUS_VALUES = /* @__PURE__ */ new Set([
+	"Live",
+	"Planned",
+	"Deprecated",
+	"Removed"
+]);
+/** Valid view-type values (mirrors ViewType). */
+var VIEW_TYPE_VALUES = /* @__PURE__ */ new Set([
+	"systemLandscape",
+	"systemContext",
+	"container",
+	"component"
+]);
+/** Maximum length (chars) for description fields. */
+var MAX_DESCRIPTION_LENGTH = 2e3;
+var OP_NAMES = /* @__PURE__ */ new Set([
+	"addPerson",
+	"addSoftwareSystem",
+	"addContainer",
+	"addComponent",
+	"addRelationship",
+	"updateElement",
+	"updateRelationship",
+	"deleteElement",
+	"addView"
+]);
+var OP_STRING_FIELDS = [
+	"ref",
+	"id",
+	"name",
+	"description",
+	"technology",
+	"parent",
+	"source",
+	"destination",
+	"owner",
+	"scope",
+	"title"
+];
+function hasValidOpFieldTypes(value) {
+	for (const field of OP_STRING_FIELDS) if (value[field] !== void 0 && typeof value[field] !== "string") return false;
+	if (value.external !== void 0 && typeof value.external !== "boolean") return false;
+	if (value.tags !== void 0 && !isStringArray$1(value.tags)) return false;
+	if (value.location !== void 0 && typeof value.location !== "string") return false;
+	if (value.viewType !== void 0 && typeof value.viewType !== "string") return false;
+	return value.status === void 0 || typeof value.status === "string";
+}
+function isEditOp(value) {
+	if (!isRecord(value) || typeof value.op !== "string" || !OP_NAMES.has(value.op)) return false;
+	if (!hasValidOpFieldTypes(value)) return false;
+	switch (value.op) {
+		case "addPerson":
+		case "addSoftwareSystem": return typeof value.ref === "string" && typeof value.name === "string";
+		case "addContainer":
+		case "addComponent": return typeof value.ref === "string" && typeof value.name === "string" && typeof value.parent === "string";
+		case "addRelationship": return typeof value.source === "string" && typeof value.destination === "string";
+		case "updateElement":
+		case "updateRelationship":
+		case "deleteElement": return typeof value.id === "string";
+		case "addView": return typeof value.viewType === "string" && VIEW_TYPE_VALUES.has(value.viewType);
+		default: return false;
+	}
+}
+/** Strip C0 control characters (U+0000 through U+001F) from a string, preserving
+*  newline and tab when keepLinebreaks is true. */
+function stripControlChars(s, keepLinebreaks) {
+	if (keepLinebreaks) return s.split("").filter((c) => {
+		const code = c.charCodeAt(0);
+		return code >= 32 || code === 9 || code === 10;
+	}).join("");
+	return s.split("").filter((c) => c.charCodeAt(0) >= 32).join("");
+}
+/** Sanitize an EditOp: truncate text fields, strip control chars, enforce id-field
+*  length limits, and cap tags. Returns the sanitized op or null if the op should
+*  be dropped entirely (e.g., an id-field exceeds MAX_ID_FIELD_LENGTH). */
+function sanitizeEditOp(op) {
+	const opAny = op;
+	for (const field of [
+		"ref",
+		"id",
+		"parent",
+		"source",
+		"destination",
+		"scope"
+	]) if (field in opAny && typeof opAny[field] === "string") {
+		if (opAny[field].length > 512) return null;
+	}
+	const result = { ...op };
+	if (typeof result.name === "string") result.name = stripControlChars(result.name, false).slice(0, 200);
+	if (typeof result.description === "string") result.description = stripControlChars(result.description, true).slice(0, MAX_DESCRIPTION_LENGTH);
+	if (typeof result.technology === "string") result.technology = stripControlChars(result.technology, false).slice(0, 100);
+	if (typeof result.owner === "string") result.owner = stripControlChars(result.owner, false).slice(0, 120);
+	if (typeof result.title === "string") result.title = stripControlChars(result.title, false).slice(0, 120);
+	if (Array.isArray(result.tags)) {
+		const tags = result.tags.slice(0, 20).map((t) => {
+			if (typeof t === "string") {
+				const trimmed = t.trim();
+				return trimmed.length <= 80 ? trimmed : null;
+			}
+			return null;
+		}).filter((t) => t !== null && t.length > 0);
+		result.tags = tags.length > 0 ? tags : void 0;
+	}
+	return result;
+}
+//#endregion
+//#region src/lib/ai/operations.ts
+function editOpRank(op) {
+	switch (op.op) {
+		case "addPerson":
+		case "addSoftwareSystem": return 0;
+		case "addContainer": return 1;
+		case "addComponent": return 2;
+		case "addRelationship": return 3;
+		case "updateElement":
+		case "updateRelationship": return 4;
+		case "addView": return 5;
+		case "deleteElement": return 6;
+		default: return 4;
+	}
+}
+function optStr(v) {
+	return typeof v === "string" && v.trim() ? v.trim() : void 0;
+}
+/** Validate an AI-proposed status against the enum, dropping anything invalid so
+*  a bogus value never reaches the store. */
+function optStatus(v) {
+	return typeof v === "string" && ELEMENT_STATUS_VALUES.has(v) ? v : void 0;
+}
+/** Merge AI-proposed category tags into an element's existing tags. Additive by
+*  design: replacing the array would strip structural tags (Element, Container,
+*  Database, …) that drive styling, so "tag your datastores" would silently
+*  break the diagram. Returns a new array only when it genuinely adds a tag
+*  (case-insensitive), else undefined so the update is a no-op. */
+function mergeTags$1(existing, proposed) {
+	if (!Array.isArray(proposed)) return void 0;
+	const clean = proposed.map((t) => typeof t === "string" ? t.trim() : "").filter(Boolean);
+	if (!clean.length) return void 0;
+	const base = existing ?? [];
+	const seen = new Set(base.map((t) => t.toLowerCase()));
+	const out = [...base];
+	for (const t of clean) {
+		const k = t.toLowerCase();
+		if (!seen.has(k)) {
+			seen.add(k);
+			out.push(t);
+		}
+	}
+	return out.length > base.length ? out : void 0;
+}
+/** Apply each operation in dependency order, resolving refs to real ids. Invalid
+*  ops (unknown parent, missing element, empty name) are skipped, not fatal. */
+function applyEditPlan(plan, actions, ws) {
+	const refMap = /* @__PURE__ */ new Map();
+	const nameToId = /* @__PURE__ */ new Map();
+	const validIds = /* @__PURE__ */ new Set();
+	const systemIds = /* @__PURE__ */ new Set();
+	const containerIds = /* @__PURE__ */ new Set();
+	for (const el of flattenElements(ws)) {
+		validIds.add(el.id);
+		const key = el.name.trim().toLowerCase();
+		if (key && !nameToId.has(key)) nameToId.set(key, el.id);
+		if (el.type === "softwareSystem") systemIds.add(el.id);
+		else if (el.type === "container") containerIds.add(el.id);
+	}
+	const relIds = new Set(ws.model.relationships.map((r) => r.id));
+	const preExistingIds = new Set(validIds);
+	const sameplanContainerParents = /* @__PURE__ */ new Set();
+	const tagsById = /* @__PURE__ */ new Map();
+	for (const p of ws.model.people) tagsById.set(p.id, p.tags);
+	for (const sys of ws.model.softwareSystems) {
+		tagsById.set(sys.id, sys.tags);
+		for (const c of sys.containers) {
+			tagsById.set(c.id, c.tags);
+			for (const comp of c.components) tagsById.set(comp.id, comp.tags);
+		}
+	}
+	const externalSystemIds = new Set(ws.model.softwareSystems.filter((s) => s.location === "External").map((s) => s.id));
+	const systemsWithContainers = new Set(ws.model.softwareSystems.filter((s) => Array.isArray(s.containers) && s.containers.length > 0).map((s) => s.id));
+	const applied = [];
+	const register = (ref, id, name, tags) => {
+		if (ref && !preExistingIds.has(ref) && !refMap.has(ref)) refMap.set(ref, id);
+		validIds.add(id);
+		tagsById.set(id, tags);
+		const key = name.trim().toLowerCase();
+		if (key && !nameToId.has(key)) nameToId.set(key, id);
+	};
+	const resolve = (token) => {
+		if (!token) return null;
+		if (refMap.has(token)) return refMap.get(token);
+		if (validIds.has(token)) return token;
+		return nameToId.get(token.trim().toLowerCase()) ?? null;
+	};
+	const resolveExact = (token) => {
+		if (!token) return null;
+		if (refMap.has(token)) return refMap.get(token);
+		return validIds.has(token) ? token : null;
+	};
+	const skip = (op, reason) => applied.push({
+		op,
+		ok: false,
+		reason
+	});
+	const ok = (op) => applied.push({
+		op,
+		ok: true
+	});
+	const ordered = [...plan.operations].sort((a, b) => editOpRank(a) - editOpRank(b));
+	for (const op of ordered) switch (op.op) {
+		case "addPerson": {
+			if (!op.name?.trim()) {
+				skip(op, "missing name");
+				break;
+			}
+			const id = actions.addPerson(op.name.trim());
+			register(op.ref, id, op.name, ["Element", "Person"]);
+			const desc = optStr(op.description);
+			if (desc) actions.updateElement(id, { description: desc });
+			ok(op);
+			break;
+		}
+		case "addSoftwareSystem": {
+			if (!op.name?.trim()) {
+				skip(op, "missing name");
+				break;
+			}
+			const id = actions.addSoftwareSystem(op.name.trim(), op.external);
+			register(op.ref, id, op.name, ["Element", "Software System"]);
+			systemIds.add(id);
+			if (op.external) externalSystemIds.add(id);
+			const desc = optStr(op.description);
+			if (desc) actions.updateElement(id, { description: desc });
+			ok(op);
+			break;
+		}
+		case "addContainer": {
+			const parentId = resolve(op.parent);
+			if (!parentId) {
+				skip(op, "unknown parent system");
+				break;
+			}
+			if (!systemIds.has(parentId)) {
+				skip(op, "parent is not a software system");
+				break;
+			}
+			if (externalSystemIds.has(parentId)) {
+				skip(op, "parent is an external system");
+				break;
+			}
+			if (!op.name?.trim()) {
+				skip(op, "missing name");
+				break;
+			}
+			const id = actions.addContainer(parentId, op.name.trim());
+			register(op.ref, id, op.name, ["Element", "Container"]);
+			containerIds.add(id);
+			sameplanContainerParents.add(parentId);
+			const desc = optStr(op.description), tech = optStr(op.technology);
+			if (desc || tech) actions.updateElement(id, {
+				description: desc,
+				technology: tech
+			});
+			ok(op);
+			break;
+		}
+		case "addComponent": {
+			const parentId = resolve(op.parent);
+			if (!parentId) {
+				skip(op, "unknown parent container");
+				break;
+			}
+			if (!containerIds.has(parentId)) {
+				skip(op, "parent is not a container");
+				break;
+			}
+			if (!op.name?.trim()) {
+				skip(op, "missing name");
+				break;
+			}
+			const id = actions.addComponent(parentId, op.name.trim());
+			register(op.ref, id, op.name, ["Element", "Component"]);
+			const desc = optStr(op.description), tech = optStr(op.technology);
+			if (desc || tech) actions.updateElement(id, {
+				description: desc,
+				technology: tech
+			});
+			ok(op);
+			break;
+		}
+		case "addRelationship": {
+			const source = resolve(op.source);
+			const destination = resolve(op.destination);
+			if (!source || !destination) {
+				skip(op, "unknown source or destination");
+				break;
+			}
+			if (source === destination) {
+				skip(op, "self-relationship");
+				break;
+			}
+			if (!actions.addRelationship(source, destination, optStr(op.description), optStr(op.technology))) {
+				skip(op, "could not create relationship");
+				break;
+			}
+			ok(op);
+			break;
+		}
+		case "updateElement": {
+			const id = resolveExact(op.id);
+			if (!id) {
+				skip(op, "element not found");
+				break;
+			}
+			if (op.location === "External" && (systemsWithContainers.has(id) || sameplanContainerParents.has(id))) {
+				skip(op, "system has containers");
+				break;
+			}
+			const name = optStr(op.name);
+			const description = optStr(op.description);
+			const technology = optStr(op.technology);
+			const owner = optStr(op.owner);
+			const status = optStatus(op.status);
+			const tags = mergeTags$1(tagsById.get(id), op.tags);
+			actions.updateElement(id, {
+				...name && { name },
+				...description && { description },
+				...technology && { technology },
+				...tags && { tags },
+				...status && { status },
+				...owner && { owner },
+				location: op.location === "External" || op.location === "Internal" ? op.location : void 0
+			});
+			if (tags) tagsById.set(id, tags);
+			ok(op);
+			break;
+		}
+		case "updateRelationship": {
+			if (!relIds.has(op.id)) {
+				skip(op, "relationship not found");
+				break;
+			}
+			const description = optStr(op.description);
+			const technology = optStr(op.technology);
+			actions.updateRelationship(op.id, {
+				...description && { description },
+				...technology && { technology }
+			});
+			ok(op);
+			break;
+		}
+		case "addView": {
+			const title = optStr(op.title);
+			if (op.viewType === "systemLandscape") {
+				actions.addView("systemLandscape", void 0, title);
+				ok(op);
+				break;
+			}
+			const scopeId = resolve(op.scope);
+			if (!scopeId) {
+				skip(op, "unknown view scope element");
+				break;
+			}
+			if (op.viewType === "systemContext" || op.viewType === "container") {
+				if (!systemIds.has(scopeId)) {
+					skip(op, "view scope is not a software system");
+					break;
+				}
+			} else if (!containerIds.has(scopeId)) {
+				skip(op, "view scope is not a container");
+				break;
+			}
+			actions.addView(op.viewType, scopeId, title);
+			ok(op);
+			break;
+		}
+		case "deleteElement": {
+			const id = resolveExact(op.id);
+			if (!id) {
+				skip(op, "element not found");
+				break;
+			}
+			actions.deleteElement(id);
+			ok(op);
+			break;
+		}
+		default: skip(op, "unknown operation");
+	}
+	const appliedCount = applied.filter((a) => a.ok).length;
+	return {
+		applied,
+		appliedCount,
+		skippedCount: applied.length - appliedCount
+	};
+}
+//#endregion
+//#region src/lib/dsl/lexer.ts
+var KEYWORDS = /* @__PURE__ */ new Set([
+	"workspace",
+	"model",
+	"views",
+	"person",
+	"softwareSystem",
+	"softwaresystem",
+	"container",
+	"component",
+	"group",
+	"enterprise",
+	"element",
+	"relationship",
+	"styles",
+	"systemLandscape",
+	"systemlandscape",
+	"systemContext",
+	"systemcontext",
+	"dynamic",
+	"deployment",
+	"filtered",
+	"custom",
+	"include",
+	"exclude",
+	"autoLayout",
+	"autolayout",
+	"animation",
+	"title",
+	"description",
+	"technology",
+	"tags",
+	"url",
+	"properties",
+	"perspectives",
+	"extends",
+	"theme",
+	"themes",
+	"branding",
+	"terminology",
+	"configuration",
+	"users",
+	"deploymentEnvironment",
+	"deploymentNode",
+	"infrastructureNode",
+	"softwareSystemInstance",
+	"containerInstance",
+	"healthCheck",
+	"default",
+	"location",
+	"status",
+	"owner"
+]);
+var OPAQUE_DIRECTIVES = /* @__PURE__ */ new Set([
+	"!script",
+	"!docs",
+	"!adrs",
+	"!include",
+	"!const",
+	"!var",
+	"!element",
+	"!relationship",
+	"!identifiers",
+	"!impliedRelationships",
+	"!extend",
+	"!plugin"
+]);
+/**
+* The consume-one escape rule in one place: the step length at position `i`
+* inside a quoted string is 2 when a backslash begins one of the two real
+* escapes (`\"` or `\n`), else 1 — a backslash before anything else is a
+* literal consumed alone. readString and scanQuotedString both step with
+* this, so the tokenizer and boundary scanner cannot drift apart.
+*/
+function escapeStep(input, i) {
+	return input[i] === "\\" && (input[i + 1] === "\"" || input[i + 1] === "n") ? 2 : 1;
+}
+function lex(input) {
+	const tokens = [];
+	const errors = [];
+	let pos = 0;
+	let line = 1;
+	let column = 1;
+	function peek() {
+		return pos < input.length ? input[pos] : "\0";
+	}
+	function peekAt(offset) {
+		const idx = pos + offset;
+		return idx < input.length ? input[idx] : "\0";
+	}
+	function advance() {
+		const ch = input[pos];
+		pos++;
+		if (ch === "\n") {
+			line++;
+			column = 1;
+		} else column++;
+		return ch;
+	}
+	function skipWhitespaceExceptNewline() {
+		while (pos < input.length) {
+			const ch = input[pos];
+			if (ch === " " || ch === "	" || ch === "\r") advance();
+			else break;
+		}
+	}
+	function readString() {
+		const startLine = line;
+		const startCol = column;
+		advance();
+		let value = "";
+		while (pos < input.length && peek() !== "\"") if (escapeStep(input, pos) === 2) {
+			const escaped = peekAt(1);
+			advance();
+			advance();
+			value += escaped === "n" ? "\n" : "\"";
+		} else value += advance();
+		if (pos < input.length) advance();
+		else errors.push({
+			message: "Unterminated string literal",
+			line: startLine,
+			column: startCol
+		});
 		return {
-			code: this.code,
-			message: this.message,
-			...this.candidates ? { candidates: this.candidates } : {}
+			type: "STRING",
+			value,
+			line: startLine,
+			column: startCol
 		};
 	}
-};
-var LossyFileError = class extends CliFailure {
-	constructor(findings) {
-		super("LOSSY_FILE", "Rewriting this file would drop content c4hero does not model. Edit the DSL by hand, or pass --force to accept the loss.", findings);
+	function readWord() {
+		const startLine = line;
+		const startCol = column;
+		let value = "";
+		if (peek() === "!") value += advance();
+		while (pos < input.length) {
+			const ch = peek();
+			if (/[a-zA-Z0-9_]/.test(ch)) value += advance();
+			else break;
+		}
+		if (OPAQUE_DIRECTIVES.has(value)) {
+			let rest = "";
+			while (pos < input.length && peek() !== "\n") rest += advance();
+			return {
+				type: "KEYWORD",
+				value: value + rest,
+				line: startLine,
+				column: startCol
+			};
+		}
+		return {
+			type: KEYWORDS.has(value) ? "KEYWORD" : "IDENTIFIER",
+			value,
+			line: startLine,
+			column: startCol
+		};
 	}
-};
-var ParseFailedError = class extends CliFailure {
-	constructor(message, errors) {
-		super("PARSE_FAILED", message, errors);
+	function readNumber() {
+		const startLine = line;
+		const startCol = column;
+		let value = "";
+		while (pos < input.length && /[0-9]/.test(peek())) value += advance();
+		return {
+			type: "NUMBER",
+			value,
+			line: startLine,
+			column: startCol
+		};
 	}
-};
+	function readHexValue() {
+		const startLine = line;
+		const startCol = column;
+		let value = "";
+		value += advance();
+		while (pos < input.length && /[0-9a-fA-F]/.test(peek())) value += advance();
+		return {
+			type: "IDENTIFIER",
+			value,
+			line: startLine,
+			column: startCol
+		};
+	}
+	function readLineComment() {
+		const startLine = line;
+		const startCol = column;
+		let value = "";
+		if (peek() === "#") value += advance();
+		else {
+			value += advance();
+			value += advance();
+		}
+		while (pos < input.length && peek() !== "\n") value += advance();
+		return {
+			type: "COMMENT",
+			value,
+			line: startLine,
+			column: startCol
+		};
+	}
+	function readBlockComment() {
+		const startLine = line;
+		const startCol = column;
+		let value = "";
+		value += advance();
+		value += advance();
+		while (pos < input.length) {
+			if (peek() === "*" && peekAt(1) === "/") {
+				value += advance();
+				value += advance();
+				break;
+			}
+			value += advance();
+		}
+		if (!value.endsWith("*/")) errors.push({
+			message: "Unterminated block comment",
+			line: startLine,
+			column: startCol
+		});
+		return {
+			type: "COMMENT",
+			value,
+			line: startLine,
+			column: startCol
+		};
+	}
+	while (pos < input.length) {
+		skipWhitespaceExceptNewline();
+		if (pos >= input.length) break;
+		const ch = peek();
+		const startLine = line;
+		const startCol = column;
+		if (ch === "\n") {
+			advance();
+			tokens.push({
+				type: "NEWLINE",
+				value: "\n",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "\"") {
+			tokens.push(readString());
+			continue;
+		}
+		if (ch === "{") {
+			advance();
+			tokens.push({
+				type: "LBRACE",
+				value: "{",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "}") {
+			advance();
+			tokens.push({
+				type: "RBRACE",
+				value: "}",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "=") {
+			advance();
+			tokens.push({
+				type: "EQUALS",
+				value: "=",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "*") {
+			advance();
+			tokens.push({
+				type: "STAR",
+				value: "*",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === ".") {
+			advance();
+			tokens.push({
+				type: "DOT",
+				value: ".",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "-" && peekAt(1) === ">") {
+			advance();
+			advance();
+			tokens.push({
+				type: "ARROW",
+				value: "->",
+				line: startLine,
+				column: startCol
+			});
+			continue;
+		}
+		if (ch === "/" && peekAt(1) === "/") {
+			tokens.push(readLineComment());
+			continue;
+		}
+		if (ch === "/" && peekAt(1) === "*") {
+			tokens.push(readBlockComment());
+			continue;
+		}
+		if (ch === "#") {
+			const nextCh = peekAt(1);
+			if (/[0-9a-fA-F]/.test(nextCh)) tokens.push(readHexValue());
+			else tokens.push(readLineComment());
+			continue;
+		}
+		if (/[0-9]/.test(ch)) {
+			tokens.push(readNumber());
+			continue;
+		}
+		if (/[a-zA-Z_!]/.test(ch)) {
+			tokens.push(readWord());
+			continue;
+		}
+		errors.push({
+			message: `Unexpected character: '${ch}'`,
+			line: startLine,
+			column: startCol
+		});
+		advance();
+	}
+	tokens.push({
+		type: "EOF",
+		value: "",
+		line,
+		column
+	});
+	return {
+		tokens,
+		errors
+	};
+}
 //#endregion
 //#region node_modules/immer/dist/immer.mjs
 var NOTHING = Symbol.for("immer-nothing");
@@ -1427,444 +2259,6 @@ function cascadeDeleteElements(ws, ids) {
 	};
 }
 //#endregion
-//#region src/cli/resolve.ts
-var MAX_SUGGESTIONS = 5;
-/** Every model element mapped to its parent (undefined for top level). */
-function parentMap(ws) {
-	const parents = /* @__PURE__ */ new Map();
-	for (const p of ws.model.people) parents.set(p.id, void 0);
-	for (const sys of ws.model.softwareSystems) {
-		parents.set(sys.id, void 0);
-		for (const c of sys.containers) {
-			parents.set(c.id, sys);
-			for (const comp of c.components) parents.set(comp.id, c);
-		}
-	}
-	return parents;
-}
-function allElements$2(ws) {
-	const out = [];
-	forEachElementHelper(ws, (el) => {
-		out.push(el);
-	});
-	return out;
-}
-function childrenOf(el) {
-	if (el.type === "softwareSystem") return el.containers;
-	if (el.type === "container") return el.components;
-	return [];
-}
-/** Classic Levenshtein distance, two-row. */
-function editDistance(a, b) {
-	let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-	for (let i = 1; i <= a.length; i++) {
-		const cur = [i];
-		for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-		prev = cur;
-	}
-	return prev[b.length];
-}
-/** Up to 5 element ids closest to `ref` by edit distance over ids and names. */
-function suggestElements(ws, ref) {
-	const needle = ref.toLowerCase();
-	return allElements$2(ws).map((el) => ({
-		id: el.id,
-		score: Math.min(editDistance(needle, el.id.toLowerCase()), editDistance(needle, el.name.toLowerCase()))
-	})).sort((a, b) => a.score - b.score || a.id.localeCompare(b.id)).slice(0, MAX_SUGGESTIONS).map((s) => s.id);
-}
-function resolveHierarchical(ws, ref) {
-	const segments = ref.split(".");
-	if (segments.length < 2) return void 0;
-	let current = allElements$2(ws).filter((el) => el.id === segments[0] && parentMap(ws).get(el.id) === void 0)[0];
-	for (const seg of segments.slice(1)) {
-		if (!current) return void 0;
-		current = childrenOf(current).find((c) => c.id === seg);
-	}
-	return current;
-}
-/** Resolves `<ref>`: an identifier (flat or hierarchical `a.b.c`), then a unique
-*  exact element name. Throws AMBIGUOUS (with candidate ids) or NOT_FOUND
-*  (with up to 5 closest ids). */
-function resolveElement(ws, ref) {
-	const elements = allElements$2(ws);
-	const byId = elements.find((el) => el.id === ref);
-	if (byId) return byId;
-	const hierarchical = resolveHierarchical(ws, ref);
-	if (hierarchical) return hierarchical;
-	const byName = elements.filter((el) => el.name === ref);
-	if (byName.length === 1) return byName[0];
-	if (byName.length > 1) throw new CliFailure("AMBIGUOUS", `'${ref}' matches ${byName.length} elements by name. Use an identifier.`, byName.map((el) => el.id));
-	throw new CliFailure("NOT_FOUND", `No element '${ref}'.`, suggestElements(ws, ref));
-}
-function describeRel(r) {
-	return r.description ? `${r.id} (${r.description})` : r.id;
-}
-/** Resolves `<relRef>`: a relationship id, or `<srcRef>-><dstRef>` with an
-*  optional `--match` description to pick among parallel edges. */
-function resolveRelationship(ws, ref, match) {
-	const byId = ws.model.relationships.find((r) => r.id === ref);
-	if (byId) return byId;
-	const arrow = ref.indexOf("->");
-	if (arrow === -1) throw new CliFailure("NOT_FOUND", `No relationship '${ref}'.`, ws.model.relationships.slice(0, MAX_SUGGESTIONS).map(describeRel));
-	const src = resolveElement(ws, ref.slice(0, arrow).trim());
-	const dst = resolveElement(ws, ref.slice(arrow + 2).trim());
-	let matches = ws.model.relationships.filter((r) => r.sourceId === src.id && r.destinationId === dst.id);
-	if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No relationship from '${src.id}' to '${dst.id}'.`);
-	if (match !== void 0) {
-		matches = matches.filter((r) => r.description === match);
-		if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No relationship from '${src.id}' to '${dst.id}' with description '${match}'.`);
-	}
-	if (matches.length > 1) throw new CliFailure("AMBIGUOUS", `${matches.length} relationships from '${src.id}' to '${dst.id}'. Pass --match <description> or a relationship id.`, matches.map(describeRel));
-	return matches[0];
-}
-//#endregion
-//#region src/lib/dsl/lexer.ts
-var KEYWORDS = /* @__PURE__ */ new Set([
-	"workspace",
-	"model",
-	"views",
-	"person",
-	"softwareSystem",
-	"softwaresystem",
-	"container",
-	"component",
-	"group",
-	"enterprise",
-	"element",
-	"relationship",
-	"styles",
-	"systemLandscape",
-	"systemlandscape",
-	"systemContext",
-	"systemcontext",
-	"dynamic",
-	"deployment",
-	"filtered",
-	"custom",
-	"include",
-	"exclude",
-	"autoLayout",
-	"autolayout",
-	"animation",
-	"title",
-	"description",
-	"technology",
-	"tags",
-	"url",
-	"properties",
-	"perspectives",
-	"extends",
-	"theme",
-	"themes",
-	"branding",
-	"terminology",
-	"configuration",
-	"users",
-	"deploymentEnvironment",
-	"deploymentNode",
-	"infrastructureNode",
-	"softwareSystemInstance",
-	"containerInstance",
-	"healthCheck",
-	"default",
-	"location",
-	"status",
-	"owner"
-]);
-var OPAQUE_DIRECTIVES = /* @__PURE__ */ new Set([
-	"!script",
-	"!docs",
-	"!adrs",
-	"!include",
-	"!const",
-	"!var",
-	"!element",
-	"!relationship",
-	"!identifiers",
-	"!impliedRelationships",
-	"!extend",
-	"!plugin"
-]);
-/**
-* The consume-one escape rule in one place: the step length at position `i`
-* inside a quoted string is 2 when a backslash begins one of the two real
-* escapes (`\"` or `\n`), else 1 — a backslash before anything else is a
-* literal consumed alone. readString and scanQuotedString both step with
-* this, so the tokenizer and boundary scanner cannot drift apart.
-*/
-function escapeStep(input, i) {
-	return input[i] === "\\" && (input[i + 1] === "\"" || input[i + 1] === "n") ? 2 : 1;
-}
-function lex(input) {
-	const tokens = [];
-	const errors = [];
-	let pos = 0;
-	let line = 1;
-	let column = 1;
-	function peek() {
-		return pos < input.length ? input[pos] : "\0";
-	}
-	function peekAt(offset) {
-		const idx = pos + offset;
-		return idx < input.length ? input[idx] : "\0";
-	}
-	function advance() {
-		const ch = input[pos];
-		pos++;
-		if (ch === "\n") {
-			line++;
-			column = 1;
-		} else column++;
-		return ch;
-	}
-	function skipWhitespaceExceptNewline() {
-		while (pos < input.length) {
-			const ch = input[pos];
-			if (ch === " " || ch === "	" || ch === "\r") advance();
-			else break;
-		}
-	}
-	function readString() {
-		const startLine = line;
-		const startCol = column;
-		advance();
-		let value = "";
-		while (pos < input.length && peek() !== "\"") if (escapeStep(input, pos) === 2) {
-			const escaped = peekAt(1);
-			advance();
-			advance();
-			value += escaped === "n" ? "\n" : "\"";
-		} else value += advance();
-		if (pos < input.length) advance();
-		else errors.push({
-			message: "Unterminated string literal",
-			line: startLine,
-			column: startCol
-		});
-		return {
-			type: "STRING",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	function readWord() {
-		const startLine = line;
-		const startCol = column;
-		let value = "";
-		if (peek() === "!") value += advance();
-		while (pos < input.length) {
-			const ch = peek();
-			if (/[a-zA-Z0-9_]/.test(ch)) value += advance();
-			else break;
-		}
-		if (OPAQUE_DIRECTIVES.has(value)) {
-			let rest = "";
-			while (pos < input.length && peek() !== "\n") rest += advance();
-			return {
-				type: "KEYWORD",
-				value: value + rest,
-				line: startLine,
-				column: startCol
-			};
-		}
-		return {
-			type: KEYWORDS.has(value) ? "KEYWORD" : "IDENTIFIER",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	function readNumber() {
-		const startLine = line;
-		const startCol = column;
-		let value = "";
-		while (pos < input.length && /[0-9]/.test(peek())) value += advance();
-		return {
-			type: "NUMBER",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	function readHexValue() {
-		const startLine = line;
-		const startCol = column;
-		let value = "";
-		value += advance();
-		while (pos < input.length && /[0-9a-fA-F]/.test(peek())) value += advance();
-		return {
-			type: "IDENTIFIER",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	function readLineComment() {
-		const startLine = line;
-		const startCol = column;
-		let value = "";
-		if (peek() === "#") value += advance();
-		else {
-			value += advance();
-			value += advance();
-		}
-		while (pos < input.length && peek() !== "\n") value += advance();
-		return {
-			type: "COMMENT",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	function readBlockComment() {
-		const startLine = line;
-		const startCol = column;
-		let value = "";
-		value += advance();
-		value += advance();
-		while (pos < input.length) {
-			if (peek() === "*" && peekAt(1) === "/") {
-				value += advance();
-				value += advance();
-				break;
-			}
-			value += advance();
-		}
-		if (!value.endsWith("*/")) errors.push({
-			message: "Unterminated block comment",
-			line: startLine,
-			column: startCol
-		});
-		return {
-			type: "COMMENT",
-			value,
-			line: startLine,
-			column: startCol
-		};
-	}
-	while (pos < input.length) {
-		skipWhitespaceExceptNewline();
-		if (pos >= input.length) break;
-		const ch = peek();
-		const startLine = line;
-		const startCol = column;
-		if (ch === "\n") {
-			advance();
-			tokens.push({
-				type: "NEWLINE",
-				value: "\n",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "\"") {
-			tokens.push(readString());
-			continue;
-		}
-		if (ch === "{") {
-			advance();
-			tokens.push({
-				type: "LBRACE",
-				value: "{",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "}") {
-			advance();
-			tokens.push({
-				type: "RBRACE",
-				value: "}",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "=") {
-			advance();
-			tokens.push({
-				type: "EQUALS",
-				value: "=",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "*") {
-			advance();
-			tokens.push({
-				type: "STAR",
-				value: "*",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === ".") {
-			advance();
-			tokens.push({
-				type: "DOT",
-				value: ".",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "-" && peekAt(1) === ">") {
-			advance();
-			advance();
-			tokens.push({
-				type: "ARROW",
-				value: "->",
-				line: startLine,
-				column: startCol
-			});
-			continue;
-		}
-		if (ch === "/" && peekAt(1) === "/") {
-			tokens.push(readLineComment());
-			continue;
-		}
-		if (ch === "/" && peekAt(1) === "*") {
-			tokens.push(readBlockComment());
-			continue;
-		}
-		if (ch === "#") {
-			const nextCh = peekAt(1);
-			if (/[0-9a-fA-F]/.test(nextCh)) tokens.push(readHexValue());
-			else tokens.push(readLineComment());
-			continue;
-		}
-		if (/[0-9]/.test(ch)) {
-			tokens.push(readNumber());
-			continue;
-		}
-		if (/[a-zA-Z_!]/.test(ch)) {
-			tokens.push(readWord());
-			continue;
-		}
-		errors.push({
-			message: `Unexpected character: '${ch}'`,
-			line: startLine,
-			column: startCol
-		});
-		advance();
-	}
-	tokens.push({
-		type: "EOF",
-		value: "",
-		line,
-		column
-	});
-	return {
-		tokens,
-		errors
-	};
-}
-//#endregion
 //#region src/lib/renameIdentifier.ts
 /** The identifier shape the DSL serializer emits unchanged (see
 *  `SerializerContext.registerElement`): no sanitizing, no `e` prefix. */
@@ -1994,2156 +2388,36 @@ function isReservedWord(word) {
 	return word === "this" || lex(word).tokens.some((t) => t.type === "KEYWORD");
 }
 //#endregion
-//#region node_modules/zustand/esm/vanilla.mjs
-var createStoreImpl = (createState) => {
-	let state;
-	const listeners = /* @__PURE__ */ new Set();
-	const setState = (partial, replace) => {
-		const nextState = typeof partial === "function" ? partial(state) : partial;
-		if (!Object.is(nextState, state)) {
-			const previousState = state;
-			state = (replace != null ? replace : typeof nextState !== "object" || nextState === null) ? nextState : Object.assign({}, state, nextState);
-			listeners.forEach((listener) => listener(state, previousState));
-		}
-	};
-	const getState = () => state;
-	const getInitialState = () => initialState;
-	const subscribe = (listener) => {
-		listeners.add(listener);
-		return () => listeners.delete(listener);
-	};
-	const api = {
-		setState,
-		getState,
-		getInitialState,
-		subscribe
-	};
-	const initialState = state = createState(setState, getState, api);
-	return api;
+//#region src/cli/errors.ts
+/** A failure a command reports as `error` in its CliResult. `code` must be one
+*  of the strings in output.ts's exit-code map. */
+var CliFailure = class extends Error {
+	code;
+	candidates;
+	constructor(code, message, candidates) {
+		super(message);
+		this.name = "CliFailure";
+		this.code = code;
+		this.candidates = candidates;
+	}
+	toCliError() {
+		return {
+			code: this.code,
+			message: this.message,
+			...this.candidates ? { candidates: this.candidates } : {}
+		};
+	}
 };
-var createStore = ((createState) => createState ? createStoreImpl(createState) : createStoreImpl);
-//#endregion
-//#region node_modules/react/cjs/react.production.js
-/**
-* @license React
-* react.production.js
-*
-* Copyright (c) Meta Platforms, Inc. and affiliates.
-*
-* This source code is licensed under the MIT license found in the
-* LICENSE file in the root directory of this source tree.
-*/
-var require_react_production = /* @__PURE__ */ __commonJSMin(((exports) => {
-	var ReactNoopUpdateQueue = {
-		isMounted: function() {
-			return !1;
-		},
-		enqueueForceUpdate: function() {},
-		enqueueReplaceState: function() {},
-		enqueueSetState: function() {}
-	};
-	var assign = Object.assign;
-	var emptyObject = {};
-	function Component(props, context, updater) {
-		this.props = props;
-		this.context = context;
-		this.refs = emptyObject;
-		this.updater = updater || ReactNoopUpdateQueue;
+var LossyFileError = class extends CliFailure {
+	constructor(findings) {
+		super("LOSSY_FILE", "Rewriting this file would drop content c4hero does not model. Edit the DSL by hand, or pass --force to accept the loss.", findings);
 	}
-	Component.prototype.isReactComponent = {};
-	Component.prototype.setState = function(partialState, callback) {
-		if ("object" !== typeof partialState && "function" !== typeof partialState && null != partialState) throw Error("takes an object of state variables to update or a function which returns an object of state variables.");
-		this.updater.enqueueSetState(this, partialState, callback, "setState");
-	};
-	Component.prototype.forceUpdate = function(callback) {
-		this.updater.enqueueForceUpdate(this, callback, "forceUpdate");
-	};
-	function ComponentDummy() {}
-	ComponentDummy.prototype = Component.prototype;
-	function PureComponent(props, context, updater) {
-		this.props = props;
-		this.context = context;
-		this.refs = emptyObject;
-		this.updater = updater || ReactNoopUpdateQueue;
-	}
-	var pureComponentPrototype = PureComponent.prototype = new ComponentDummy();
-	pureComponentPrototype.constructor = PureComponent;
-	assign(pureComponentPrototype, Component.prototype);
-	pureComponentPrototype.isPureReactComponent = !0;
-	Array.isArray;
-	var ReactSharedInternals = {
-		H: null,
-		A: null,
-		T: null,
-		S: null
-	};
-	exports.useCallback = function(callback, deps) {
-		return ReactSharedInternals.H.useCallback(callback, deps);
-	};
-	exports.useDebugValue = function() {};
-	exports.useSyncExternalStore = function(subscribe, getSnapshot, getServerSnapshot) {
-		return ReactSharedInternals.H.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-	};
-}));
-//#endregion
-//#region node_modules/zustand/esm/react.mjs
-var import_react = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = require_react_production();
-})))(), 1);
-var identity = (arg) => arg;
-function useStore(api, selector = identity) {
-	const slice = import_react.useSyncExternalStore(api.subscribe, import_react.useCallback(() => selector(api.getState()), [api, selector]), import_react.useCallback(() => selector(api.getInitialState()), [api, selector]));
-	import_react.useDebugValue(slice);
-	return slice;
-}
-var createImpl = (createState) => {
-	const api = createStore(createState);
-	const useBoundStore = (selector) => useStore(api, selector);
-	Object.assign(useBoundStore, api);
-	return useBoundStore;
 };
-var create = ((createState) => createState ? createImpl(createState) : createImpl);
-//#endregion
-//#region node_modules/zustand/esm/middleware/immer.mjs
-var immerImpl = (initializer) => (set, get, store) => {
-	store.setState = (updater, replace, ...args) => {
-		return set(typeof updater === "function" ? produce(updater) : updater, replace, ...args);
-	};
-	return initializer(store.setState, get, store);
+var ParseFailedError = class extends CliFailure {
+	constructor(message, errors) {
+		super("PARSE_FAILED", message, errors);
+	}
 };
-var immer = immerImpl;
-//#endregion
-//#region src/store/slices/filter-slice.ts
-var createFilterSlice = (set) => ({
-	activeTagFilter: [],
-	activeStatusFilter: [],
-	activeTechFilter: [],
-	activeTeamFilter: [],
-	lastClearedHighlightFilters: null,
-	tagFilterMode: "any",
-	statusFilterMode: "any",
-	techFilterMode: "all",
-	teamFilterMode: "any",
-	setActiveTagFilter: (tags) => set({ activeTagFilter: tags }),
-	toggleActiveTagFilter: (tag) => set((s) => {
-		const idx = s.activeTagFilter.indexOf(tag);
-		if (idx >= 0) s.activeTagFilter.splice(idx, 1);
-		else s.activeTagFilter.push(tag);
-	}),
-	setActiveStatusFilter: (statuses) => set({ activeStatusFilter: statuses }),
-	toggleActiveStatusFilter: (status) => set((s) => {
-		const idx = s.activeStatusFilter.indexOf(status);
-		if (idx >= 0) s.activeStatusFilter.splice(idx, 1);
-		else s.activeStatusFilter.push(status);
-	}),
-	setActiveTechFilter: (techs) => set({ activeTechFilter: techs }),
-	toggleActiveTechFilter: (tech) => set((s) => {
-		const idx = s.activeTechFilter.indexOf(tech);
-		if (idx >= 0) s.activeTechFilter.splice(idx, 1);
-		else s.activeTechFilter.push(tech);
-	}),
-	setActiveTeamFilter: (teams) => set({ activeTeamFilter: teams }),
-	toggleActiveTeamFilter: (team) => set((s) => {
-		const idx = s.activeTeamFilter.indexOf(team);
-		if (idx >= 0) s.activeTeamFilter.splice(idx, 1);
-		else s.activeTeamFilter.push(team);
-	}),
-	clearAllHighlightFilters: () => set({
-		activeTagFilter: [],
-		activeStatusFilter: [],
-		activeTechFilter: [],
-		activeTeamFilter: [],
-		lastClearedHighlightFilters: null
-	}),
-	restoreHighlightFilters: () => set((s) => {
-		const stash = s.lastClearedHighlightFilters;
-		if (!stash) return;
-		s.activeTagFilter = stash.activeTagFilter;
-		s.activeStatusFilter = stash.activeStatusFilter;
-		s.activeTechFilter = stash.activeTechFilter;
-		s.activeTeamFilter = stash.activeTeamFilter;
-		s.lastClearedHighlightFilters = null;
-	}),
-	dismissClearedHighlightFiltersHint: () => set({ lastClearedHighlightFilters: null }),
-	setTagFilterMode: (mode) => set({ tagFilterMode: mode }),
-	setStatusFilterMode: (mode) => set({ statusFilterMode: mode }),
-	setTechFilterMode: (mode) => set({ techFilterMode: mode }),
-	setTeamFilterMode: (mode) => set({ teamFilterMode: mode })
-});
-//#endregion
-//#region node_modules/nanoid/url-alphabet/index.js
-var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
-//#endregion
-//#region node_modules/nanoid/index.js
-var GET_RANDOM_LIMIT = 65536;
-function fillRandom(buffer) {
-	let from = 0;
-	while (from < buffer.length) {
-		let to = Math.min(from + GET_RANDOM_LIMIT, buffer.length);
-		crypto.getRandomValues(buffer.subarray(from, to));
-		from = to;
-	}
-}
-function random(bytes) {
-	bytes |= 0;
-	if (bytes < 0) throw new RangeError("Wrong ID size");
-	let buffer = Buffer.allocUnsafe(bytes);
-	fillRandom(buffer);
-	return buffer;
-}
-function customRandom(alphabet, defaultSize, getRandom) {
-	let safeByteCutoff = 256 - 256 % alphabet.length;
-	if (safeByteCutoff === 256) {
-		let mask = alphabet.length - 1;
-		return (size = defaultSize) => {
-			if (!size) return "";
-			let id = "";
-			while (true) {
-				let bytes = getRandom(size);
-				let i = size;
-				while (i--) {
-					id += alphabet[bytes[i] & mask];
-					if (id.length >= size) return id;
-				}
-			}
-		};
-	}
-	let step = Math.ceil(409.6 * defaultSize / safeByteCutoff);
-	return (size = defaultSize) => {
-		if (!size) return "";
-		let id = "";
-		while (true) {
-			let bytes = getRandom(step);
-			let i = step;
-			while (i--) if (bytes[i] < safeByteCutoff) {
-				id += alphabet[bytes[i] % alphabet.length];
-				if (id.length >= size) return id;
-			}
-		}
-	};
-}
-var POOL_MAX = GET_RANDOM_LIMIT / 2;
-function customAlphabet(alphabet, defaultSize = 21) {
-	if (typeof alphabet !== "string" || !alphabet || alphabet.length > 256) return customRandom(alphabet, defaultSize, random);
-	for (let i = 0; i < alphabet.length; i++) if (alphabet.charCodeAt(i) > 255) return customRandom(alphabet, defaultSize, random);
-	let charCodes = Uint8Array.from(alphabet, (str) => {
-		return str.charCodeAt(0);
-	});
-	let alphabetLen = alphabet.length;
-	let mask = (2 << 31 - Math.clz32(alphabetLen - 1 | 1)) - 1;
-	let pool = "";
-	let poolOffset = 0;
-	let poolNext = 0;
-	return (size = defaultSize) => {
-		size |= 0;
-		if (size < 0) throw new RangeError("Wrong ID size");
-		if (size === 0) return "";
-		if (poolOffset + size > pool.length) {
-			let target = Math.max(poolNext, size);
-			poolNext = Math.min(target * 16, POOL_MAX);
-			let buffer = Buffer.allocUnsafe(target);
-			if (mask === alphabetLen - 1) {
-				fillRandom(buffer);
-				for (let i = 0; i < target; i++) buffer[i] = charCodes[buffer[i] & mask];
-			} else {
-				let randomBytes = Buffer.allocUnsafe(Math.ceil(1.6 * (mask + 1) * target / alphabetLen));
-				let accepted = 0;
-				while (accepted < target) {
-					fillRandom(randomBytes);
-					for (let i = 0; i < randomBytes.length; i++) {
-						let index = randomBytes[i] & mask;
-						if (index < alphabetLen) {
-							buffer[accepted++] = charCodes[index];
-							if (accepted === target) break;
-						}
-					}
-				}
-			}
-			pool = buffer.toString("latin1");
-			poolOffset = 0;
-		}
-		poolOffset += size;
-		return pool.substring(poolOffset - size, poolOffset);
-	};
-}
-customAlphabet(urlAlphabet);
-//#endregion
-//#region src/store/internals.ts
-var nanoid = customAlphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 8);
-/** Resolve the pre-mutation workspace reference suitable for the undo stack.
-*  Inside an Immer producer, original(draft) returns the pre-produce ref —
-*  immutable, structurally shared with the next state. Outside a producer
-*  (e.g. test setState shortcuts), s.workspace is already a stable snapshot. */
-function undoSnapshot(s) {
-	if (!s.workspace) return null;
-	return isDraft(s.workspace) ? original(s.workspace) : s.workspace;
-}
-/** Append the pre-produce workspace snapshot to undoStack and clear redoStack
-*  in place. Safe to call before OR after mutations — original() always
-*  returns the pre-produce ref, so position within the producer doesn't
-*  matter. */
-function pushUndoSnapshot(s) {
-	if (s.batchApplying) return;
-	const snapshot = undoSnapshot(s);
-	if (!snapshot) return;
-	s.undoStack.push(snapshot);
-	if (s.undoStack.length > 25) s.undoStack.splice(0, s.undoStack.length - 25);
-	s.redoStack.length = 0;
-}
-//#endregion
-//#region src/store/slices/ui-slice.ts
-var batchBaseWs = null;
-var batchRedo = [];
-var batchUndo = [];
-var createUiSlice = (set, get) => ({
-	leftPanelOpen: true,
-	rightPanelOpen: true,
-	searchOpen: false,
-	commandPaletteOpen: false,
-	iconListDialogOpen: false,
-	canvasSettingsOpen: false,
-	aiPanelOpen: false,
-	aiPanelFeature: null,
-	aiSettingsOpen: false,
-	aiPanelBusy: false,
-	batchApplying: false,
-	canvasGuideOpen: false,
-	addElementPanelOpen: false,
-	highlighterOpenFacet: null,
-	viewsPanelOpen: false,
-	createViewDialogOpen: false,
-	exportProposalDialogOpen: false,
-	pendingDelete: null,
-	presentationMode: false,
-	minimapEnabled: true,
-	snapToGrid: false,
-	multiSelectMode: false,
-	viewMode: false,
-	toggleLeftPanel: () => set((s) => {
-		s.leftPanelOpen = !s.leftPanelOpen;
-	}),
-	toggleRightPanel: () => set((s) => {
-		s.rightPanelOpen = !s.rightPanelOpen;
-	}),
-	setLeftPanelOpen: (open) => set({ leftPanelOpen: open }),
-	setRightPanelOpen: (open) => set({ rightPanelOpen: open }),
-	setSearchOpen: (open) => set({
-		searchOpen: open,
-		commandPaletteOpen: false
-	}),
-	setCommandPaletteOpen: (open) => set({
-		commandPaletteOpen: open,
-		searchOpen: false
-	}),
-	setIconListDialogOpen: (open) => set({
-		iconListDialogOpen: open,
-		commandPaletteOpen: false
-	}),
-	setCanvasSettingsOpen: (open) => set({
-		canvasSettingsOpen: open,
-		commandPaletteOpen: false
-	}),
-	setAiPanelOpen: (open, feature) => set((s) => {
-		s.aiPanelOpen = open;
-		s.aiPanelFeature = open ? feature ?? null : null;
-		s.commandPaletteOpen = false;
-	}),
-	setAiSettingsOpen: (open) => set((s) => {
-		s.aiSettingsOpen = open;
-		s.commandPaletteOpen = false;
-		if (open) {
-			s.aiPanelOpen = true;
-			s.aiPanelFeature = null;
-		}
-	}),
-	clearAiPanelFeature: () => set({ aiPanelFeature: null }),
-	setAiPanelBusy: (busy) => set({ aiPanelBusy: busy }),
-	setBatchApplying: (on) => {
-		if (on && get().readOnly) return;
-		if (on && !get().batchApplying) {
-			batchBaseWs = get().workspace ?? null;
-			batchRedo = get().redoStack.slice();
-			batchUndo = get().undoStack.slice();
-			set((s) => {
-				pushUndoSnapshot(s);
-				s.batchApplying = true;
-			});
-		} else if (!on && get().batchApplying) {
-			const unchanged = get().workspace === batchBaseWs;
-			set((s) => {
-				if (unchanged) {
-					s.undoStack = batchUndo;
-					s.redoStack = batchRedo;
-				}
-				s.batchApplying = false;
-			});
-			batchBaseWs = null;
-			batchRedo = [];
-			batchUndo = [];
-		} else set((s) => {
-			s.batchApplying = on;
-		});
-	},
-	setCanvasGuideOpen: (open) => set({
-		canvasGuideOpen: open,
-		commandPaletteOpen: false
-	}),
-	setAddElementPanelOpen: (open) => set({
-		addElementPanelOpen: open,
-		commandPaletteOpen: false
-	}),
-	setHighlighterOpenFacet: (facet) => set({
-		highlighterOpenFacet: facet,
-		commandPaletteOpen: false
-	}),
-	setViewsPanelOpen: (open) => set({ viewsPanelOpen: open }),
-	toggleViewsPanel: () => set((s) => {
-		s.viewsPanelOpen = !s.viewsPanelOpen;
-	}),
-	setCreateViewDialogOpen: (open) => set({
-		createViewDialogOpen: open,
-		commandPaletteOpen: false
-	}),
-	setExportProposalDialogOpen: (open) => set({
-		exportProposalDialogOpen: open,
-		commandPaletteOpen: false
-	}),
-	toggleMinimap: () => set((s) => {
-		s.minimapEnabled = !s.minimapEnabled;
-	}),
-	toggleSnapToGrid: () => set((s) => {
-		s.snapToGrid = !s.snapToGrid;
-	}),
-	setMultiSelectMode: (on) => set({ multiSelectMode: on }),
-	setViewMode: (on) => set({ viewMode: on }),
-	setPresentationMode: (on) => set({ presentationMode: on }),
-	confirmDelete: (payload, onConfirm) => set({ pendingDelete: typeof payload === "string" ? {
-		message: payload,
-		onConfirm
-	} : {
-		message: payload.message,
-		impact: payload.impact,
-		onConfirm
-	} }),
-	cancelDelete: () => set({ pendingDelete: null })
-});
-//#endregion
-//#region src/store/slices/selection-slice.ts
-var createSelectionSlice = (set) => ({
-	selectedElementIds: [],
-	selectedRelationshipId: null,
-	selectedEdgeId: null,
-	selectedGroupId: null,
-	selectElements: (ids) => set((s) => {
-		s.selectedElementIds = ids;
-		s.selectedRelationshipId = null;
-		s.selectedGroupId = null;
-		if (ids.length > 0) s.highlighterOpenFacet = null;
-	}),
-	selectRelationship: (id, edgeId) => set((s) => {
-		s.selectedRelationshipId = id;
-		s.selectedEdgeId = edgeId ?? null;
-		s.selectedElementIds = [];
-		s.selectedGroupId = null;
-		if (id) s.highlighterOpenFacet = null;
-	}),
-	selectGroup: (id) => set((s) => {
-		s.selectedGroupId = id;
-		s.selectedElementIds = [];
-		s.selectedRelationshipId = null;
-		if (id) s.highlighterOpenFacet = null;
-	}),
-	clearSelection: () => set({
-		selectedElementIds: [],
-		selectedRelationshipId: null,
-		selectedEdgeId: null,
-		selectedGroupId: null
-	})
-});
-//#endregion
-//#region src/store/workspace-selectors.ts
-function getFirstViewKey(workspace) {
-	return allViewsOf(workspace)[0]?.key ?? null;
-}
-function findChildView(workspace, elementId, currentViewKey) {
-	const element = findElementHelper(workspace, elementId);
-	if (!element) return void 0;
-	if (element.type === "softwareSystem") {
-		const container = workspace.views.containerViews.find((v) => v.softwareSystemId === elementId);
-		if (container) return container;
-		const context = workspace.views.systemContextViews.find((v) => v.softwareSystemId === elementId);
-		if (context && context.key !== currentViewKey) return context;
-		return;
-	}
-	if (element.type === "container") return workspace.views.componentViews.find((v) => v.containerId === elementId);
-}
-/** Determine whether an element can be "zoomed into". Unlike canDrillInto, this
-*  does NOT require a child view (or even child elements) to exist — the zoom-in
-*  flow prompts to create one, and empty views are a valid starting point for
-*  adding the first containers/components. */
-function getZoomTarget(workspace, elementId) {
-	const element = findElementHelper(workspace, elementId);
-	if (!element) return null;
-	if (element.type === "softwareSystem" && element.location !== "External") return {
-		elementName: element.name,
-		targetType: "container"
-	};
-	if (element.type === "container") return {
-		elementName: element.name,
-		targetType: "component"
-	};
-	return null;
-}
-/**
-* The focal-scope element ID for `view` — the element the view is *about*:
-* the system whose context/containers a view shows, or the container whose
-* components a view shows. Returns undefined for landscape views (no focal
-* element) and for unknown view shapes.
-*
-* Single source of truth — every focal-scope check (Backspace guard, Trash
-* guard, AddElementPanel filter, removeElementsFromView guard, deleteElements
-* defense-in-depth) routes through here so the rule can never quietly drift.
-*/
-function getFocalScopeId(view) {
-	if (!view) return void 0;
-	switch (view.type) {
-		case "systemContext":
-		case "container": return view.softwareSystemId;
-		case "component": return view.containerId;
-		default: return;
-	}
-}
-//#endregion
-//#region src/lib/announce.ts
-/** Announce a message to screen readers via the live region */
-function announce(message) {
-	if (typeof document === "undefined") return;
-	const el = document.getElementById("c4hero-live");
-	if (el) {
-		el.textContent = "";
-		(typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => globalThis.setTimeout(() => cb(globalThis.performance?.now() ?? Date.now()), 0))(() => {
-			el.textContent = message;
-		});
-	}
-}
-//#endregion
-//#region src/store/slices/navigation-slice.ts
-/** If any Highlighter filter is non-empty, snapshot all four into
-*  `lastClearedHighlightFilters` and clear the active filters. Idempotent
-*  when filters are empty (preserves any pre-existing stash). Modes are
-*  preferences and are intentionally NOT touched. */
-function clearHighlightFiltersWithStash(s) {
-	if (!(s.activeTagFilter.length > 0 || s.activeStatusFilter.length > 0 || s.activeTechFilter.length > 0 || s.activeTeamFilter.length > 0)) return false;
-	s.lastClearedHighlightFilters = {
-		activeTagFilter: [...s.activeTagFilter],
-		activeStatusFilter: [...s.activeStatusFilter],
-		activeTechFilter: [...s.activeTechFilter],
-		activeTeamFilter: [...s.activeTeamFilter]
-	};
-	s.activeTagFilter = [];
-	s.activeStatusFilter = [];
-	s.activeTechFilter = [];
-	s.activeTeamFilter = [];
-	return true;
-}
-var createNavigationSlice = (set, get) => ({
-	activeViewKey: null,
-	viewHistory: [],
-	pendingZoomConfirm: null,
-	createViewDefaults: null,
-	focusElementId: null,
-	focusRelationshipId: null,
-	clearFocusElement: () => set({ focusElementId: null }),
-	clearFocusRelationship: () => set({ focusRelationshipId: null }),
-	focusViewForElements: (ids) => set((s) => {
-		if (!s.workspace || ids.length === 0) return;
-		const idSet = new Set(ids);
-		const tiers = [
-			s.workspace.views.componentViews,
-			s.workspace.views.containerViews,
-			s.workspace.views.systemContextViews,
-			s.workspace.views.systemLandscapeViews
-		];
-		let best = null;
-		for (const tier of tiers) {
-			let bestCount = 0;
-			for (const v of tier) {
-				const count = v.elements.reduce((n, e) => n + (idSet.has(e.id) ? 1 : 0), 0);
-				if (count > bestCount) {
-					bestCount = count;
-					best = v.key;
-				}
-			}
-			if (best) break;
-		}
-		if (best && best !== s.activeViewKey) {
-			if (s.activeViewKey) s.viewHistory.push(s.activeViewKey);
-			s.activeViewKey = best;
-			clearSelectionDraft(s);
-			if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
-		}
-	}),
-	setActiveView: (key) => set((s) => {
-		const changed = s.activeViewKey !== key;
-		s.activeViewKey = key;
-		s.selectedElementIds = [];
-		s.selectedRelationshipId = null;
-		s.selectedGroupId = null;
-		if (changed && clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
-	}),
-	drillInto: (elementId) => set((s) => {
-		if (!s.workspace || !s.activeViewKey) return;
-		const childView = findChildView(s.workspace, elementId);
-		if (!childView) return;
-		if (childView.key === s.activeViewKey) return;
-		s.viewHistory.push(s.activeViewKey);
-		s.activeViewKey = childView.key;
-		s.selectedElementIds = [];
-		s.selectedRelationshipId = null;
-		s.selectedGroupId = null;
-		if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
-	}),
-	zoomInto: (elementId) => {
-		const s = get();
-		if (!s.workspace || !s.activeViewKey) return;
-		const childView = findChildView(s.workspace, elementId, s.activeViewKey);
-		if (childView && childView.key !== s.activeViewKey) {
-			get().drillInto(elementId);
-			return;
-		}
-		if (s.readOnly) return;
-		const target = getZoomTarget(s.workspace, elementId);
-		if (!target) return;
-		set({ pendingZoomConfirm: {
-			elementId,
-			elementName: target.elementName,
-			targetType: target.targetType
-		} });
-	},
-	confirmZoomCreate: () => {
-		if (get().readOnly) return;
-		const s = get();
-		const pending = s.pendingZoomConfirm;
-		if (!pending || !s.workspace) return;
-		const viewTypeName = pending.targetType === "container" ? "Container" : "Component";
-		const title = `${pending.elementName} — ${viewTypeName}s`;
-		const prevActive = s.activeViewKey;
-		get().addView(pending.targetType, pending.elementId, title);
-		if (prevActive) set((curr) => {
-			curr.viewHistory.push(prevActive);
-			curr.pendingZoomConfirm = null;
-		});
-		else set({ pendingZoomConfirm: null });
-	},
-	cancelZoomConfirm: () => set({ pendingZoomConfirm: null }),
-	openCreateViewFromZoom: () => {
-		if (get().readOnly) return;
-		const pending = get().pendingZoomConfirm;
-		if (!pending) return;
-		set({
-			pendingZoomConfirm: null,
-			createViewDefaults: {
-				type: pending.targetType,
-				scopeId: pending.elementId
-			},
-			createViewDialogOpen: true
-		});
-	},
-	setCreateViewDefaults: (defaults) => set({ createViewDefaults: defaults }),
-	navigateBack: () => set((s) => {
-		if (s.viewHistory.length === 0) return;
-		s.activeViewKey = s.viewHistory.pop();
-		s.selectedElementIds = [];
-		s.selectedRelationshipId = null;
-		s.selectedGroupId = null;
-		if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
-	}),
-	revealInView: (viewKey, target) => set((s) => {
-		if (s.activeViewKey !== viewKey) {
-			if (s.activeViewKey) s.viewHistory.push(s.activeViewKey);
-			s.activeViewKey = viewKey;
-			clearSelectionDraft(s);
-			if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
-		}
-		if (target.kind === "element") {
-			s.selectedElementIds = [target.id];
-			s.selectedRelationshipId = null;
-			s.focusElementId = target.id;
-			s.focusRelationshipId = null;
-		} else {
-			s.selectedRelationshipId = target.id;
-			s.selectedEdgeId = null;
-			s.selectedElementIds = [];
-			s.focusRelationshipId = target.id;
-			s.focusElementId = null;
-		}
-		s.selectedGroupId = null;
-	})
-});
-//#endregion
-//#region src/store/slices/element-slice.ts
-/** Drop the ids from a view and prune relationship refs left without both endpoints. */
-function removeFromView(ws, view, ids) {
-	view.elements = view.elements.filter((e) => !ids.has(e.id));
-	const present = new Set(view.elements.map((e) => e.id));
-	const relById = new Map(ws.model.relationships.map((r) => [r.id, r]));
-	view.relationships = view.relationships.filter((r) => {
-		const rel = relById.get(r.id);
-		return !rel || present.has(rel.sourceId) && present.has(rel.destinationId);
-	});
-}
-/** Add an element to a view plus the relationships it has to elements already shown. */
-function addToScopedView(ws, view, id) {
-	if (!view.elements.some((e) => e.id === id)) view.elements.push({ id });
-	const present = new Set(view.elements.map((e) => e.id));
-	for (const r of ws.model.relationships) {
-		if (r.sourceId !== id && r.destinationId !== id) continue;
-		if (!present.has(r.sourceId) || !present.has(r.destinationId)) continue;
-		if (!view.relationships.some((vr) => vr.id === r.id)) view.relationships.push({ id: r.id });
-	}
-}
-/** The software system that owns a container or component (undefined for top-level elements). */
-function owningSystemId(ws, id) {
-	return ws.model.softwareSystems.find((sys) => sys.containers.some((c) => c.id === id || c.components.some((comp) => comp.id === id)))?.id;
-}
-/** Drop dynamic steps that stopped being valid for their view's scope because an endpoint
-*  left it: a system-scoped view only shows containers/components of that system, a
-*  container-scoped view only the components of that container. Steps that were already
-*  out of scope before the move are left alone. */
-function dropInvalidDynamicSteps(ws, movedId, moved, oldSystemId, oldContainerId) {
-	const relById = new Map(ws.model.relationships.map((r) => [r.id, r]));
-	for (const v of ws.views.dynamicViews ?? []) {
-		const scopeSystemId = v.softwareSystemId;
-		const scopeContainerId = v.containerId;
-		if (!scopeSystemId && !scopeContainerId) continue;
-		const leftScope = (endpoint) => {
-			if (!endpoint || !moved.has(endpoint)) return false;
-			if (scopeSystemId) return oldSystemId === scopeSystemId && owningSystemId(ws, endpoint) !== scopeSystemId;
-			return oldContainerId === scopeContainerId && endpoint === movedId;
-		};
-		const kept = v.relationships.filter((step) => {
-			const rel = relById.get(step.id);
-			return !(leftScope(step.sourceId ?? rel?.sourceId) || leftScope(step.destinationId ?? rel?.destinationId));
-		});
-		if (kept.length === v.relationships.length) continue;
-		v.relationships = kept;
-		normalizeDynamicView(ws, v);
-	}
-}
-var createElementSlice = (set, get) => ({
-	addPerson: (name, position, location) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		set((s) => {
-			if (!s.workspace) return;
-			pushUndoSnapshot(s);
-			const ws = s.workspace;
-			const person = {
-				id,
-				type: "person",
-				name: uniqueElementName(name, ws),
-				tags: ["Element", "Person"],
-				properties: {},
-				location: location ?? "Internal"
-			};
-			ws.model.people.push(person);
-			addToCurrentView(ws, s.activeViewKey, id, position, "person");
-			for (const v of ws.views.systemLandscapeViews) if (v.key !== s.activeViewKey && !v.elements.some((e) => e.id === id)) v.elements.push({ id });
-			selectCreated(s, id);
-		});
-		announce("Person created");
-		return id;
-	},
-	addSoftwareSystem: (name, position, location) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		set((s) => {
-			if (!s.workspace) return;
-			pushUndoSnapshot(s);
-			const ws = s.workspace;
-			const system = {
-				id,
-				type: "softwareSystem",
-				name: uniqueElementName(name, ws),
-				tags: ["Element", "Software System"],
-				properties: {},
-				containers: [],
-				location: location ?? "Internal"
-			};
-			ws.model.softwareSystems.push(system);
-			addToCurrentView(ws, s.activeViewKey, id, position, "softwareSystem");
-			for (const v of ws.views.systemLandscapeViews) if (v.key !== s.activeViewKey && !v.elements.some((e) => e.id === id)) v.elements.push({ id });
-			selectCreated(s, id);
-		});
-		get().revalidateScope();
-		announce("System created");
-		return id;
-	},
-	addContainer: (systemId, name, position, extraTag) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let added = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			const system = ws.model.softwareSystems.find((sys) => sys.id === systemId);
-			if (!system) return;
-			pushUndoSnapshot(s);
-			const tags = extraTag ? [
-				"Element",
-				"Container",
-				extraTag
-			] : ["Element", "Container"];
-			const container = {
-				id,
-				type: "container",
-				name: uniqueElementName(name, ws),
-				tags,
-				properties: {},
-				components: []
-			};
-			system.containers.push(container);
-			let placed = false;
-			for (const v of ws.views.containerViews) {
-				if (v.softwareSystemId !== systemId) continue;
-				if (!v.elements.some((e) => e.id === id)) v.elements.push(v.key === s.activeViewKey ? {
-					id,
-					x: position?.x,
-					y: position?.y
-				} : { id });
-				placed = true;
-			}
-			if (!placed) {
-				const vk = nanoid(8);
-				appendScopedView(ws, "container", systemId, `${system.name} — Containers`, vk);
-				if (!s.batchApplying) s.activeViewKey = vk;
-			}
-			selectCreated(s, id);
-			added = true;
-		});
-		if (added) {
-			get().revalidateScope();
-			announce("Container created");
-		}
-		return id;
-	},
-	addComponent: (containerId, name, position) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let added = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			for (const sys of ws.model.softwareSystems) {
-				const container = sys.containers.find((c) => c.id === containerId);
-				if (!container) continue;
-				pushUndoSnapshot(s);
-				const comp = {
-					id,
-					type: "component",
-					name: uniqueElementName(name, ws),
-					tags: ["Element", "Component"],
-					properties: {}
-				};
-				container.components.push(comp);
-				let placed = false;
-				for (const v of ws.views.componentViews) {
-					if (v.containerId !== containerId) continue;
-					if (!v.elements.some((e) => e.id === id)) v.elements.push(v.key === s.activeViewKey ? {
-						id,
-						x: position?.x,
-						y: position?.y
-					} : { id });
-					placed = true;
-				}
-				if (!placed) {
-					const vk = nanoid(8);
-					appendScopedView(ws, "component", containerId, `${container.name} — Components`, vk);
-					if (!s.batchApplying) s.activeViewKey = vk;
-				}
-				selectCreated(s, id);
-				added = true;
-				return;
-			}
-		});
-		if (added) announce("Component created");
-		return id;
-	},
-	updateElement: (id, patch) => set((s) => {
-		if (s.readOnly || !s.workspace) return;
-		if (!applyElementPatch(s.workspace, id, patch)) return;
-		pushUndoSnapshot(s);
-	}),
-	updateElementLive: (id, patch) => set((s) => {
-		if (s.readOnly || !s.workspace) return;
-		applyElementPatch(s.workspace, id, patch);
-	}),
-	updateElementTechnology: (id, technology) => set((s) => {
-		if (s.readOnly || !s.workspace) return;
-		if (!applyElementPatch(s.workspace, id, { technology })) return;
-		pushUndoSnapshot(s);
-	}),
-	moveElement: (id, newParentId) => {
-		if (get().readOnly) return false;
-		let moved = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			const systems = ws.model.softwareSystems;
-			let oldSystemId;
-			let oldContainerId;
-			let ids;
-			let place;
-			const fromSystem = systems.find((sys) => sys.containers.some((c) => c.id === id));
-			if (fromSystem) {
-				const target = systems.find((sys) => sys.id === newParentId);
-				if (!target || target === fromSystem) return;
-				const container = fromSystem.containers.find((c) => c.id === id);
-				oldSystemId = fromSystem.id;
-				ids = [id, ...container.components.map((c) => c.id)];
-				place = () => {
-					fromSystem.containers = fromSystem.containers.filter((c) => c.id !== id);
-					target.containers.push(container);
-				};
-			} else {
-				const fromContainer = systems.flatMap((sys) => sys.containers).find((c) => c.components.some((comp) => comp.id === id));
-				if (!fromContainer) return;
-				const target = systems.flatMap((sys) => sys.containers).find((c) => c.id === newParentId);
-				if (!target || target === fromContainer) return;
-				const component = fromContainer.components.find((c) => c.id === id);
-				oldContainerId = fromContainer.id;
-				oldSystemId = owningSystemId(ws, id);
-				ids = [id];
-				place = () => {
-					fromContainer.components = fromContainer.components.filter((c) => c.id !== id);
-					target.components.push(component);
-				};
-			}
-			pushUndoSnapshot(s);
-			place();
-			invalidateElementIndex(ws);
-			const movedIds = new Set(ids);
-			for (const v of ws.views.containerViews) if (oldContainerId === void 0 && v.softwareSystemId === oldSystemId) removeFromView(ws, v, movedIds);
-			for (const v of ws.views.componentViews) if (oldContainerId !== void 0 && v.containerId === oldContainerId) removeFromView(ws, v, movedIds);
-			for (const g of ws.model.groups) g.elementIds = g.elementIds.filter((eid) => eid !== id);
-			dropInvalidDynamicSteps(ws, id, movedIds, oldSystemId, oldContainerId);
-			const element = oldContainerId === void 0 ? "container" : "component";
-			const scoped = (element === "container" ? ws.views.containerViews : ws.views.componentViews).filter((v) => (element === "container" ? v.softwareSystemId : v.containerId) === newParentId);
-			for (const v of scoped) addToScopedView(ws, v, id);
-			if (scoped.length === 0) {
-				const parentName = findElementHelper(ws, newParentId)?.name ?? newParentId;
-				appendScopedView(ws, element, newParentId, element === "container" ? `${parentName} — Containers` : `${parentName} — Components`, nanoid(8));
-			}
-			moved = true;
-		});
-		if (moved) {
-			get().revalidateScope();
-			announce("Element moved");
-		}
-		return moved;
-	},
-	deleteElement: (id) => {
-		if (get().readOnly) return;
-		get().deleteElements([id]);
-	},
-	deleteElements: (ids) => {
-		if (get().readOnly) return;
-		if (ids.length === 0) return;
-		set((s) => {
-			if (!s.workspace) return;
-			pushUndoSnapshot(s);
-			cascadeDeleteElements(s.workspace, ids);
-			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(s.workspace, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(s.workspace);
-			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(s.workspace, k));
-			s.selectedElementIds = [];
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-		});
-		get().revalidateScope();
-		announce(ids.length === 1 ? "Element deleted" : `${ids.length} elements deleted`);
-	},
-	duplicateElements: (ids) => {
-		if (get().readOnly) return [];
-		let createdIds = [];
-		set((s) => {
-			if (!s.workspace || !s.activeViewKey) return;
-			createdIds = duplicateElementsInTree(s.workspace, ids, s.activeViewKey, () => nanoid(8));
-			if (createdIds.length === 0) return;
-			pushUndoSnapshot(s);
-			s.selectedElementIds = createdIds;
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-		});
-		if (createdIds.length > 0) {
-			announce(createdIds.length === 1 ? "Element duplicated" : `${createdIds.length} elements duplicated`);
-			get().revalidateScope();
-		}
-		return createdIds;
-	}
-});
-//#endregion
-//#region src/store/slices/group-slice.ts
-var createGroupSlice = (set, get) => ({
-	addGroup: (name, elementIds = []) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		set((s) => {
-			if (!s.workspace) return;
-			pushUndoSnapshot(s);
-			const group = {
-				id,
-				name,
-				elementIds
-			};
-			s.workspace.model.groups.push(group);
-		});
-		return id;
-	},
-	updateGroup: (id, patch) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const group = s.workspace.model.groups.find((g) => g.id === id);
-		if (!group) return;
-		let changed = false;
-		if (patch.name !== void 0 && group.name !== patch.name) {
-			group.name = patch.name;
-			changed = true;
-		}
-		if (patch.elementIds !== void 0) {
-			group.elementIds = patch.elementIds;
-			changed = true;
-		}
-		if (!changed) return;
-		pushUndoSnapshot(s);
-	}),
-	deleteGroup: (id) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const deleted = s.workspace.model.groups.find((g) => g.id === id);
-		if (!deleted) return;
-		pushUndoSnapshot(s);
-		for (const group of s.workspace.model.groups) {
-			if (group.parentId !== id) continue;
-			if (deleted.parentId) group.parentId = deleted.parentId;
-			else delete group.parentId;
-		}
-		s.workspace.model.groups = s.workspace.model.groups.filter((g) => g.id !== id);
-		if (s.selectedGroupId === id) s.selectedGroupId = null;
-	})
-});
-//#endregion
-//#region src/store/slices/relationship-slice.ts
-/** Drop every step of `relId` from a dynamic view and recompute the view's
-*  derived element membership from the surviving steps. Dynamic membership
-*  exists only as a projection of the steps — leaving an element behind after
-*  its last step dies renders an orphan node until the next reload. */
-function dropDynamicSteps(ws, v, relId) {
-	const before = v.relationships.length;
-	v.relationships = v.relationships.filter((r) => r.id !== relId);
-	if (v.relationships.length === before) return;
-	const endpoints = /* @__PURE__ */ new Set();
-	for (const step of v.relationships) {
-		const stepRel = ws.model.relationships.find((r) => r.id === step.id);
-		endpoints.add(step.sourceId ?? stepRel?.sourceId ?? "");
-		endpoints.add(step.destinationId ?? stepRel?.destinationId ?? "");
-	}
-	v.elements = v.elements.filter((e) => endpoints.has(e.id));
-}
-var createRelationshipSlice = (set, get) => ({
-	addRelationship: (sourceId, destinationId, description, technology) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let created = false;
-		set((s) => {
-			if (!s.workspace) return;
-			if (sourceId === destinationId) return;
-			const ws = s.workspace;
-			if (!elementExists(ws, sourceId) || !elementExists(ws, destinationId)) return;
-			pushUndoSnapshot(s);
-			const rel = {
-				id,
-				sourceId,
-				destinationId,
-				description,
-				technology,
-				tags: ["Relationship"],
-				properties: {}
-			};
-			ws.model.relationships.push(rel);
-			created = true;
-			for (const v of ws.views.systemContextViews) {
-				if (!v.softwareSystemId) continue;
-				const scopeId = v.softwareSystemId;
-				const sourceIsScope = sourceId === scopeId;
-				if (sourceIsScope || destinationId === scopeId) {
-					const actorId = sourceIsScope ? destinationId : sourceId;
-					if (!v.elements.some((e) => e.id === actorId)) v.elements.push({ id: actorId });
-				}
-			}
-			for (const view of allViewsOf(ws)) {
-				if (view.type === "dynamic" || view.type === "deployment") continue;
-				const viewElIds = new Set(view.elements.map((e) => e.id));
-				if (viewElIds.has(sourceId) && viewElIds.has(destinationId)) {
-					if (!view.relationships.some((r) => r.id === id)) view.relationships.push({ id });
-				}
-			}
-			s.selectedRelationshipId = id;
-			s.selectedEdgeId = null;
-			s.selectedElementIds = [];
-			s.selectedGroupId = null;
-			if (!s.batchApplying && !s.aiPanelBusy) closeAiSurfaces(s);
-		});
-		return created ? id : "";
-	},
-	updateRelationship: (id, patch) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const rel = s.workspace.model.relationships.find((r) => r.id === id);
-		if (!rel) return;
-		let changed = false;
-		if ("description" in patch && rel.description !== patch.description) {
-			rel.description = patch.description;
-			changed = true;
-		}
-		if ("technology" in patch && rel.technology !== patch.technology) {
-			rel.technology = patch.technology;
-			changed = true;
-		}
-		if ("interactionStyle" in patch && rel.interactionStyle !== patch.interactionStyle) {
-			rel.interactionStyle = patch.interactionStyle;
-			changed = true;
-		}
-		if ("lineStyle" in patch && rel.lineStyle !== patch.lineStyle) {
-			rel.lineStyle = patch.lineStyle;
-			changed = true;
-		}
-		if ("url" in patch && rel.url !== patch.url) {
-			rel.url = patch.url;
-			changed = true;
-		}
-		if (patch.tags !== void 0) {
-			if (patch.tags.length !== rel.tags.length || patch.tags.some((t, i) => t !== rel.tags[i])) {
-				rel.tags = patch.tags;
-				changed = true;
-			}
-		}
-		if (patch.properties !== void 0) {
-			if (JSON.stringify(patch.properties) !== JSON.stringify(rel.properties)) {
-				rel.properties = patch.properties;
-				changed = true;
-			}
-		}
-		if ("documents" in patch) {
-			if (JSON.stringify(patch.documents) !== JSON.stringify(rel.documents)) {
-				rel.documents = patch.documents;
-				changed = true;
-			}
-		}
-		if (!changed) return;
-		pushUndoSnapshot(s);
-	}),
-	reconnectRelationship: (id, newSourceId, newTargetId) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		const rel = ws.model.relationships.find((r) => r.id === id);
-		if (!rel) return;
-		if (rel.sourceId === newSourceId && rel.destinationId === newTargetId) return;
-		if (newSourceId === newTargetId) return;
-		if (!elementExists(ws, newSourceId) || !elementExists(ws, newTargetId)) return;
-		pushUndoSnapshot(s);
-		rel.sourceId = newSourceId;
-		rel.destinationId = newTargetId;
-		for (const v of ws.views.systemContextViews) {
-			if (!v.softwareSystemId) continue;
-			const scopeId = v.softwareSystemId;
-			const sourceIsScope = newSourceId === scopeId;
-			if (sourceIsScope || newTargetId === scopeId) {
-				const actorId = sourceIsScope ? newTargetId : newSourceId;
-				if (!v.elements.some((e) => e.id === actorId)) v.elements.push({ id: actorId });
-			}
-		}
-		forEachView(ws, (v) => {
-			if (v.type === "dynamic") {
-				dropDynamicSteps(ws, v, id);
-				return;
-			}
-			const elIds = new Set(v.elements.map((e) => e.id));
-			const hasRel = v.relationships.some((r) => r.id === id);
-			const bothPresent = elIds.has(newSourceId) && elIds.has(newTargetId);
-			if (hasRel && !bothPresent) v.relationships = v.relationships.filter((r) => r.id !== id);
-			else if (!hasRel && bothPresent) v.relationships.push({ id });
-		});
-	}),
-	deleteRelationship: (id) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		if (!ws.model.relationships.some((r) => r.id === id)) return;
-		pushUndoSnapshot(s);
-		ws.model.relationships = ws.model.relationships.filter((r) => r.id !== id);
-		forEachView(ws, (v) => {
-			if (v.type === "dynamic") {
-				dropDynamicSteps(ws, v, id);
-				return;
-			}
-			v.relationships = v.relationships.filter((r) => r.id !== id);
-		});
-		if (s.selectedRelationshipId === id) s.selectedRelationshipId = null;
-	})
-});
-//#endregion
-//#region src/lib/guards.ts
-function isRecord(value) {
-	return !!value && typeof value === "object" && !Array.isArray(value);
-}
-function isFiniteNumber(value) {
-	return typeof value === "number" && Number.isFinite(value);
-}
-function isStringArray$1(value) {
-	return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-function isRecordOf(value, guard) {
-	return isRecord(value) && Object.values(value).every(guard);
-}
-/** Edge ids come from sidecar JSON keys. These would reach Object.prototype
-*  machinery when used as plain-object keys, so they are never stored. */
-var UNSAFE_KEYS = /* @__PURE__ */ new Set([
-	"__proto__",
-	"constructor",
-	"prototype"
-]);
-function isSafeRouteKey(key) {
-	return key.length > 0 && !UNSAFE_KEYS.has(key);
-}
-function clampStepPosition(value) {
-	return Math.min(1, Math.max(0, value));
-}
-function isEdgeRoute(value) {
-	return isRecord(value) && isFiniteNumber(value.stepPosition) && value.stepPosition >= 0 && value.stepPosition <= 1;
-}
-/** Copy only well-formed, safely keyed routes into a fresh object. Returns
-*  undefined when nothing survives, so views without routes stay clean. */
-function sanitizeEdgeRoutes(value) {
-	if (!isRecord(value)) return void 0;
-	const out = {};
-	let any = false;
-	for (const [key, route] of Object.entries(value)) {
-		if (!isSafeRouteKey(key) || !isEdgeRoute(route)) continue;
-		out[key] = { stepPosition: route.stepPosition };
-		any = true;
-	}
-	return any ? out : void 0;
-}
-/** Dynamic-view step edges are keyed `relId#index`. When steps move or are
-*  deleted, carry each step's route to its new index (or drop it when
-*  `mapIndex` returns undefined) so routes stay with the step they shaped. */
-function remapStepRoutes(view, mapIndex) {
-	if (!view.edgeRoutes) return;
-	const next = {};
-	for (const [key, route] of Object.entries(view.edgeRoutes)) {
-		const hash = key.lastIndexOf("#");
-		const index = hash >= 0 ? Number(key.slice(hash + 1)) : NaN;
-		if (!Number.isInteger(index)) {
-			next[key] = route;
-			continue;
-		}
-		const mapped = mapIndex(index);
-		if (mapped === void 0) continue;
-		next[`${key.slice(0, hash)}#${mapped}`] = route;
-	}
-	view.edgeRoutes = Object.keys(next).length > 0 ? next : void 0;
-}
-//#endregion
-//#region src/lib/dynamicSteps.ts
-/** Elements a dynamic view's steps may connect, mirroring what the real
-*  Structurizr parser accepts (verified against CLI v2025.11.09):
-*  unscoped — people and software systems only; system-scoped — plus
-*  containers; container-scoped — plus the scoped container's components. */
-function eligibleStepElements(ws, view) {
-	const out = [...ws.model.people, ...ws.model.softwareSystems];
-	if (view.softwareSystemId || view.containerId) for (const system of ws.model.softwareSystems) out.push(...system.containers);
-	if (view.containerId) {
-		const scoped = ws.model.softwareSystems.flatMap((s) => s.containers).find((c) => c.id === view.containerId);
-		out.push(...scoped?.components ?? []);
-	}
-	return out.sort((a, b) => a.name.localeCompare(b.name));
-}
-/** True for a dynamic view the user chose to draw as a sequence diagram. */
-function isSequenceView(view) {
-	return view?.type === "dynamic" && view.renderAs === "sequence";
-}
-//#endregion
-//#region src/store/slices/view-slice.ts
-/** Drop the saved positions a full re-layout is meant to discard, leaving
-*  locked elements exactly where the user put them. Exported so tests can
-*  exercise the real implementation instead of a hand-copied stand-in. */
-function clearUnlockedPositions(view) {
-	for (const el of view.elements) {
-		if (el.locked) continue;
-		el.x = void 0;
-		el.y = void 0;
-		el.pinned = void 0;
-	}
-	view.edgeRoutes = void 0;
-}
-var createViewSlice = (set, get) => ({
-	layoutVersion: 0,
-	addView: (type, scopeId, title, options) => {
-		if (get().readOnly) return "";
-		const key = nanoid(8);
-		set((s) => {
-			if (!s.workspace) return;
-			pushUndoSnapshot(s);
-			appendScopedView(s.workspace, type, scopeId, title ?? `New ${type} view`, key, options);
-			s.activeViewKey = key;
-			s.selectedElementIds = [];
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-		});
-		return key;
-	},
-	deleteView: (key) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		let found = false;
-		for (const arrKey of VIEW_ARRAY_KEYS) {
-			const idx = (ws.views[arrKey] ?? []).findIndex((v) => v.key === key);
-			if (idx !== -1) {
-				pushUndoSnapshot(s);
-				ws.views[arrKey].splice(idx, 1);
-				found = true;
-				break;
-			}
-		}
-		if (!found) return;
-		if (s.activeViewKey === key) {
-			s.activeViewKey = getFirstViewKey(ws);
-			s.selectedElementIds = [];
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-		}
-		s.viewHistory = s.viewHistory.filter((k) => k !== key);
-	}),
-	renameView: (key, title) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		for (const arrKey of VIEW_ARRAY_KEYS) {
-			const v = (ws.views[arrKey] ?? []).find((v) => v.key === key);
-			if (v) {
-				if (v.title === title) return;
-				pushUndoSnapshot(s);
-				v.title = title;
-				return;
-			}
-		}
-	}),
-	duplicateView: (key) => {
-		if (get().readOnly) return "";
-		const newKey = nanoid(8);
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			for (const arrKey of VIEW_ARRAY_KEYS) {
-				const src = (ws.views[arrKey] ?? []).find((v) => v.key === key);
-				if (!src) continue;
-				pushUndoSnapshot(s);
-				const detached = current(src);
-				const copy = {
-					...structuredClone(detached),
-					key: newKey,
-					title: `${src.title ?? "View"} copy`
-				};
-				ws.views[arrKey].push(copy);
-				s.activeViewKey = newKey;
-				s.selectedElementIds = [];
-				s.selectedRelationshipId = null;
-				s.selectedGroupId = null;
-				return;
-			}
-		});
-		return newKey;
-	},
-	updateNodePosition: (nodeId, x, y) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace || !s.activeViewKey) return;
-		for (const key of VIEW_ARRAY_KEYS) {
-			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
-			if (!view) continue;
-			if (isSequenceView(view)) return;
-			if (view.locked) return;
-			const el = view.elements.find((e) => e.id === nodeId);
-			if (!el) return;
-			if (el.locked) return;
-			el.x = x;
-			el.y = y;
-			el.pinned = true;
-			return;
-		}
-	}),
-	updateNodePositions: (updates) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace || !s.activeViewKey) return;
-		const updateMap = new Map(updates.map((u) => [u.id, u]));
-		for (const key of VIEW_ARRAY_KEYS) {
-			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
-			if (!view) continue;
-			if (isSequenceView(view)) return;
-			if (view.locked) return;
-			for (const el of view.elements) {
-				if (el.locked) continue;
-				const u = updateMap.get(el.id);
-				if (!u) continue;
-				el.x = u.x;
-				el.y = u.y;
-				el.pinned = true;
-			}
-			return;
-		}
-	}),
-	syncAutoLayoutPositions: (viewKey, updates) => set((s) => {
-		if (!s.workspace || updates.size === 0) return;
-		for (const key of VIEW_ARRAY_KEYS) {
-			const view = (s.workspace.views[key] ?? []).find((v) => v.key === viewKey);
-			if (!view) continue;
-			for (const el of view.elements) {
-				if (el.x !== void 0 && el.y !== void 0) continue;
-				const u = updates.get(el.id);
-				if (!u) continue;
-				el.x = u.x;
-				el.y = u.y;
-			}
-			return;
-		}
-	}),
-	removeElementsFromView: (viewKey, ids) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		if (ids.length === 0) return;
-		const ws = s.workspace;
-		const view = findViewHelper(ws, viewKey);
-		if (!view) return;
-		const focalId = getFocalScopeId(view);
-		const removable = new Set(ids.filter((id) => id !== focalId));
-		if (removable.size === 0) return;
-		pushUndoSnapshot(s);
-		view.elements = view.elements.filter((e) => !removable.has(e.id));
-		view.relationships = view.relationships.filter((r) => {
-			const rel = ws.model.relationships.find((mr) => mr.id === r.id);
-			if (!rel) return false;
-			return !removable.has(rel.sourceId) && !removable.has(rel.destinationId);
-		});
-	}),
-	toggleElementInView: (viewKey, elementId) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		const view = findViewHelper(ws, viewKey);
-		if (!view) return;
-		const idx = view.elements.findIndex((e) => e.id === elementId);
-		pushUndoSnapshot(s);
-		if (idx >= 0) {
-			view.elements.splice(idx, 1);
-			view.relationships = view.relationships.filter((r) => {
-				const rel = ws.model.relationships.find((mr) => mr.id === r.id);
-				if (!rel) return false;
-				return rel.sourceId !== elementId && rel.destinationId !== elementId;
-			});
-		} else {
-			const existingElementIds = new Set(view.elements.map((e) => e.id));
-			view.elements.push({ id: elementId });
-			const existingRelIds = new Set(view.relationships.map((r) => r.id));
-			for (const rel of ws.model.relationships) {
-				if (existingRelIds.has(rel.id)) continue;
-				if (rel.sourceId === elementId && existingElementIds.has(rel.destinationId) || rel.destinationId === elementId && existingElementIds.has(rel.sourceId)) {
-					view.relationships.push({ id: rel.id });
-					existingRelIds.add(rel.id);
-				}
-			}
-		}
-	}),
-	setLayoutDirection: (viewKey, direction) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		if (view.locked || isSequenceView(view)) return;
-		pushUndoSnapshot(s);
-		view.autoLayout = {
-			...view.autoLayout,
-			direction
-		};
-		clearUnlockedPositions(view);
-		s.layoutVersion += 1;
-	}),
-	resetAndRelayout: (viewKey, direction) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		if (view.locked || isSequenceView(view)) return;
-		pushUndoSnapshot(s);
-		clearUnlockedPositions(view);
-		if (direction) view.autoLayout = {
-			...view.autoLayout,
-			direction
-		};
-		s.layoutVersion += 1;
-	}),
-	setElementsLocked: (viewKey, ids, locked) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace || ids.length === 0) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		const targets = new Set(ids);
-		const changed = view.elements.filter((el) => targets.has(el.id) && (el.locked ?? false) !== locked);
-		if (changed.length === 0) return;
-		pushUndoSnapshot(s);
-		for (const el of changed) {
-			el.locked = locked || void 0;
-			if (el.x !== void 0 && el.y !== void 0) el.pinned = true;
-		}
-	}),
-	setViewLocked: (viewKey, locked) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		if ((view.locked ?? false) === locked) return;
-		pushUndoSnapshot(s);
-		view.locked = locked || void 0;
-	}),
-	setEdgeRoute: (viewKey, edgeId, stepPosition) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		if (!isSafeRouteKey(edgeId)) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		if (view.locked) return;
-		const next = stepPosition === void 0 || !Number.isFinite(stepPosition) ? void 0 : clampStepPosition(stepPosition);
-		const normalized = next === .5 ? void 0 : next;
-		if (view.edgeRoutes?.[edgeId]?.stepPosition === normalized) return;
-		pushUndoSnapshot(s);
-		if (normalized === void 0) {
-			if (view.edgeRoutes) {
-				delete view.edgeRoutes[edgeId];
-				if (Object.keys(view.edgeRoutes).length === 0) view.edgeRoutes = void 0;
-			}
-			return;
-		}
-		view.edgeRoutes ??= {};
-		view.edgeRoutes[edgeId] = { stepPosition: normalized };
-	}),
-	setViewRenderAs: (viewKey, renderAs) => set((s) => {
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view || view.type !== "dynamic") return;
-		if ((view.renderAs ?? "diagram") === renderAs) return;
-		if (!s.readOnly) pushUndoSnapshot(s);
-		view.renderAs = renderAs === "diagram" ? void 0 : renderAs;
-	}),
-	setSequenceOrder: (viewKey, elementIds) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view || view.type !== "dynamic" || view.locked) return;
-		const prev = view.sequenceOrder;
-		if (prev && prev.length === elementIds.length && prev.every((id, i) => id === elementIds[i])) return;
-		pushUndoSnapshot(s);
-		view.sequenceOrder = [...elementIds];
-	}),
-	unlockAllInView: (viewKey) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view) return;
-		const locked = view.elements.filter((el) => el.locked);
-		if (locked.length === 0) return;
-		pushUndoSnapshot(s);
-		for (const el of locked) {
-			el.locked = void 0;
-			if (el.x !== void 0 && el.y !== void 0) el.pinned = true;
-		}
-	})
-});
-//#endregion
-//#region src/store/builtin-tags.ts
-/** Tags that always exist and whose styles cannot be removed.
-*  'Relationship' is the built-in tag for all relationships and is
-*  included here so removeTagGlobal can't strip it from the model. */
-var BUILTIN_TAGS = /* @__PURE__ */ new Set([
-	"Element",
-	"Person",
-	"Software System",
-	"Container",
-	"Component",
-	"Relationship",
-	"Database"
-]);
-[...BUILTIN_TAGS];
-//#endregion
-//#region src/store/slices/tag-style-slice.ts
-var createTagStyleSlice = (set) => ({
-	updateElementStyle: (style) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const styles = s.workspace.views.configuration.styles.elements;
-		const idx = styles.findIndex((es) => es.tag === style.tag);
-		if (idx >= 0) {
-			const existing = styles[idx];
-			if (!Object.keys(style).some((k) => k !== "tag" && style[k] !== existing[k])) return;
-			pushUndoSnapshot(s);
-			styles[idx] = {
-				...existing,
-				...style
-			};
-		} else {
-			pushUndoSnapshot(s);
-			styles.push(style);
-		}
-	}),
-	removeElementStyle: (tag) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const styles = s.workspace.views.configuration.styles.elements;
-		if (!styles.some((es) => es.tag === tag)) return;
-		pushUndoSnapshot(s);
-		s.workspace.views.configuration.styles.elements = styles.filter((es) => es.tag !== tag);
-	}),
-	renameTag: (oldTag, newTag) => set((s) => {
-		if (s.readOnly) return;
-		if (!newTag.trim() || oldTag === newTag) return;
-		if (BUILTIN_TAGS.has(oldTag)) return;
-		if (BUILTIN_TAGS.has(newTag.trim())) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		let exists = ws.views.configuration.styles.elements.some((es) => es.tag === oldTag) || ws.views.configuration.styles.relationships.some((rs) => rs.tag === oldTag) || ws.model.relationships.some((r) => r.tags.includes(oldTag));
-		if (!exists) forEachElementHelper(ws, (el) => {
-			if (el.tags.includes(oldTag)) {
-				exists = true;
-				return true;
-			}
-		});
-		if (!exists) return;
-		pushUndoSnapshot(s);
-		forEachElementHelper(ws, (el) => {
-			el.tags = el.tags.map((t) => t === oldTag ? newTag : t);
-		});
-		for (const rel of ws.model.relationships) rel.tags = rel.tags.map((t) => t === oldTag ? newTag : t);
-		const elStyle = ws.views.configuration.styles.elements.find((es) => es.tag === oldTag);
-		if (elStyle) elStyle.tag = newTag;
-		const relStyle = ws.views.configuration.styles.relationships.find((rs) => rs.tag === oldTag);
-		if (relStyle) relStyle.tag = newTag;
-		s.activeTagFilter = s.activeTagFilter.map((t) => t === oldTag ? newTag : t);
-	}),
-	removeTagGlobal: (tag) => set((s) => {
-		if (s.readOnly) return;
-		if (BUILTIN_TAGS.has(tag)) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		let exists = ws.views.configuration.styles.elements.some((es) => es.tag === tag) || ws.views.configuration.styles.relationships.some((rs) => rs.tag === tag) || ws.model.relationships.some((r) => r.tags.includes(tag));
-		if (!exists) forEachElementHelper(ws, (el) => {
-			if (el.tags.includes(tag)) {
-				exists = true;
-				return true;
-			}
-		});
-		if (!exists) return;
-		pushUndoSnapshot(s);
-		forEachElementHelper(ws, (el) => {
-			el.tags = el.tags.filter((t) => t !== tag);
-		});
-		for (const rel of ws.model.relationships) rel.tags = rel.tags.filter((t) => t !== tag);
-		ws.views.configuration.styles.elements = ws.views.configuration.styles.elements.filter((es) => es.tag !== tag);
-		ws.views.configuration.styles.relationships = ws.views.configuration.styles.relationships.filter((rs) => rs.tag !== tag);
-		s.activeTagFilter = s.activeTagFilter.filter((t) => t !== tag);
-	})
-});
-//#endregion
-//#region src/lib/scopeValidation.ts
-function validateScope(workspace) {
-	const violations = [];
-	const { scope, model } = workspace;
-	const systems = model.softwareSystems ?? [];
-	const allContainers = systems.flatMap((s) => s.containers ?? []);
-	if (scope && scope !== "none") {
-		if (scope === "landscape") {
-			if (allContainers.length > 0) violations.push({
-				type: "error",
-				message: `Landscape-scoped workspaces must not define containers. Found ${allContainers.length} container(s).`
-			});
-		}
-		if (scope === "softwaresystem") {
-			const systemsWithContainers = systems.filter((s) => (s.containers ?? []).length > 0);
-			if (systemsWithContainers.length > 1) violations.push({
-				type: "error",
-				message: `System Context views can show multiple software systems, but a software-system scoped workspace can define container/component internals for only one of them. Found internals for ${systemsWithContainers.length}: ${systemsWithContainers.map((s) => s.name).join(", ")}. Split those internals into separate workspaces, or use an unscoped workspace.`
-			});
-		}
-	}
-	const allElementIds = /* @__PURE__ */ new Set();
-	for (const p of model.people ?? []) allElementIds.add(p.id);
-	for (const s of systems) {
-		allElementIds.add(s.id);
-		for (const c of s.containers ?? []) {
-			allElementIds.add(c.id);
-			for (const cmp of c.components ?? []) allElementIds.add(cmp.id);
-		}
-	}
-	for (const rel of model.relationships ?? []) {
-		if (!allElementIds.has(rel.sourceId)) violations.push({
-			type: "error",
-			message: `Relationship source element is missing.`,
-			relationshipId: rel.id
-		});
-		if (!allElementIds.has(rel.destinationId)) violations.push({
-			type: "error",
-			message: `Relationship destination element is missing.`,
-			relationshipId: rel.id
-		});
-	}
-	if (scope === "landscape") for (const s of systems) for (const c of s.containers ?? []) violations.push({
-		type: "error",
-		message: `Container "${c.name}" can't exist in a landscape-scoped workspace.`,
-		elementId: c.id
-	});
-	return violations;
-}
-//#endregion
-//#region src/store/slices/undo-slice.ts
-var createUndoSlice = (set, get) => ({
-	undoStack: [],
-	redoStack: [],
-	lastSavedUndoLength: 0,
-	setLastSavedUndoLength: (n) => set({ lastSavedUndoLength: n }),
-	undo: () => {
-		if (get().readOnly) return;
-		set((s) => {
-			if (s.undoStack.length === 0 || !s.workspace) return;
-			const currentWs = undoSnapshot(s);
-			const previous = s.undoStack.pop();
-			s.redoStack.push(currentWs);
-			s.workspace = previous;
-			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(previous, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(previous);
-			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(previous, k));
-			s.selectedElementIds = [];
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-			s.scopeViolations = validateScope(previous);
-		});
-		announce("Undone");
-	},
-	redo: () => {
-		if (get().readOnly) return;
-		set((s) => {
-			if (s.redoStack.length === 0 || !s.workspace) return;
-			const currentWs = undoSnapshot(s);
-			const next = s.redoStack.pop();
-			s.undoStack.push(currentWs);
-			s.workspace = next;
-			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(next, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(next);
-			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(next, k));
-			s.selectedElementIds = [];
-			s.selectedRelationshipId = null;
-			s.selectedGroupId = null;
-			s.scopeViolations = validateScope(next);
-		});
-		announce("Redone");
-	},
-	canUndo: () => get().undoStack.length > 0,
-	canRedo: () => get().redoStack.length > 0,
-	resetWorkspaceTo: (ws) => set((s) => {
-		if (s.readOnly) return;
-		normalizeWorkspaceShape(ws);
-		s.workspace = ws;
-		s.activeViewKey = (s.activeViewKey ? !!findViewHelper(ws, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(ws);
-		s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(ws, k));
-		clearSelectionDraft(s);
-		s.scopeViolations = validateScope(ws);
-	})
-});
-//#endregion
-//#region src/store/slices/lifecycle-slice.ts
-var createLifecycleSlice = (set, get) => ({
-	workspace: null,
-	scopeViolations: [],
-	activeWorkspaceFilename: null,
-	readOnly: false,
-	setActiveWorkspaceFilename: (name) => set({ activeWorkspaceFilename: name }),
-	setReadOnly: (v) => set({
-		readOnly: v,
-		viewMode: v
-	}),
-	revalidateScope: () => set((s) => {
-		s.scopeViolations = s.workspace ? validateScope(s.workspace) : [];
-	}),
-	loadWorkspace: (workspace) => {
-		normalizeWorkspaceShape(workspace);
-		set({
-			workspace,
-			activeViewKey: getFirstViewKey(workspace),
-			viewHistory: [],
-			selectedElementIds: [],
-			selectedRelationshipId: null,
-			selectedGroupId: null,
-			focusElementId: null,
-			focusRelationshipId: null,
-			aiPanelOpen: false,
-			aiSettingsOpen: false,
-			aiPanelFeature: null,
-			pendingDelete: null,
-			pendingZoomConfirm: null,
-			createViewDefaults: null,
-			undoStack: [],
-			redoStack: [],
-			lastSavedUndoLength: 0,
-			activeTagFilter: [],
-			activeStatusFilter: [],
-			activeTechFilter: [],
-			activeTeamFilter: [],
-			lastClearedHighlightFilters: null,
-			scopeViolations: validateScope(workspace)
-		});
-	},
-	closeWorkspace: () => {
-		if (get().readOnly) return;
-		set({
-			workspace: null,
-			activeWorkspaceFilename: null,
-			activeViewKey: null,
-			viewHistory: [],
-			selectedElementIds: [],
-			selectedRelationshipId: null,
-			selectedGroupId: null,
-			focusElementId: null,
-			focusRelationshipId: null,
-			aiPanelOpen: false,
-			aiSettingsOpen: false,
-			aiPanelFeature: null,
-			pendingDelete: null,
-			pendingZoomConfirm: null,
-			createViewDefaults: null,
-			undoStack: [],
-			redoStack: [],
-			lastClearedHighlightFilters: null,
-			scopeViolations: []
-		});
-	},
-	updateWorkspaceMeta: (patch) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		if (!(patch.name !== void 0 && ws.name !== patch.name || patch.description !== void 0 && ws.description !== patch.description)) return;
-		pushUndoSnapshot(s);
-		if (patch.name !== void 0) ws.name = patch.name;
-		if (patch.description !== void 0) ws.description = patch.description;
-	})
-});
-//#endregion
-//#region src/store/slices/dynamic-step-slice.ts
-var createDynamicStepSlice = (set) => ({
-	addDynamicStep: (viewKey, sourceId, destinationId, description) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const ws = s.workspace;
-		const view = findViewHelper(ws, viewKey);
-		if (!view || view.type !== "dynamic") return;
-		if (sourceId === destinationId) return;
-		if (!elementExists(ws, sourceId) || !elementExists(ws, destinationId)) return;
-		pushUndoSnapshot(s);
-		let rel = ws.model.relationships.find((r) => r.sourceId === sourceId && r.destinationId === destinationId);
-		let response = false;
-		if (!rel) {
-			const reverse = ws.model.relationships.find((r) => r.sourceId === destinationId && r.destinationId === sourceId);
-			if (reverse) {
-				rel = reverse;
-				response = true;
-			}
-		}
-		if (!rel) {
-			const created = {
-				id: nanoid(8),
-				sourceId,
-				destinationId,
-				description,
-				tags: ["Relationship"],
-				properties: {}
-			};
-			ws.model.relationships.push(created);
-			rel = created;
-			for (const v of allViewsOf(ws)) {
-				if (v.type === "dynamic" || v.type === "deployment") continue;
-				const ids = new Set(v.elements.map((e) => e.id));
-				if (ids.has(sourceId) && ids.has(destinationId) && !v.relationships.some((r) => r.id === rel.id)) v.relationships.push({ id: rel.id });
-			}
-		}
-		view.relationships.push({
-			id: rel.id,
-			sourceId,
-			destinationId,
-			response: response ? true : void 0,
-			order: String(view.relationships.length + 1),
-			description: description && description !== rel.description ? description : void 0
-		});
-		for (const id of [sourceId, destinationId]) if (!view.elements.some((e) => e.id === id)) view.elements.push({ id });
-		normalizeDynamicView(ws, view);
-		s.layoutVersion += 1;
-	}),
-	updateDynamicStepDescription: (viewKey, stepIndex, description) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view || view.type !== "dynamic") return;
-		const step = view.relationships[stepIndex];
-		if (!step) return;
-		const rel = s.workspace.model.relationships.find((r) => r.id === step.id);
-		const trimmed = description.trim();
-		const next = trimmed && trimmed !== rel?.description ? trimmed : void 0;
-		if (step.description === next) return;
-		pushUndoSnapshot(s);
-		step.description = next;
-	}),
-	moveDynamicStep: (viewKey, stepIndex, direction) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view || view.type !== "dynamic") return;
-		const target = direction === "up" ? stepIndex - 1 : stepIndex + 1;
-		if (stepIndex < 0 || stepIndex >= view.relationships.length) return;
-		if (target < 0 || target >= view.relationships.length) return;
-		pushUndoSnapshot(s);
-		const steps = view.relationships;
-		[steps[stepIndex], steps[target]] = [steps[target], steps[stepIndex]];
-		remapStepRoutes(view, (i) => i === stepIndex ? target : i === target ? stepIndex : i);
-		normalizeDynamicView(s.workspace, view);
-	}),
-	deleteDynamicStep: (viewKey, stepIndex) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const view = findViewHelper(s.workspace, viewKey);
-		if (!view || view.type !== "dynamic") return;
-		if (stepIndex < 0 || stepIndex >= view.relationships.length) return;
-		pushUndoSnapshot(s);
-		view.relationships.splice(stepIndex, 1);
-		remapStepRoutes(view, (i) => i === stepIndex ? void 0 : i > stepIndex ? i - 1 : i);
-		normalizeDynamicView(s.workspace, view);
-		s.layoutVersion += 1;
-	})
-});
-//#endregion
-//#region src/store/slices/deployment-slice.ts
-function envByName(ws, environment) {
-	return (ws.model.deploymentEnvironments ?? []).find((e) => e.name === environment);
-}
-function nodeById(env, id) {
-	let found;
-	walkDeploymentNodes(env, (node) => {
-		if (node.id === id) found = node;
-	});
-	return found;
-}
-/** Recompute every deployment view of `environment` from the canonical
-*  membership rules (the same expansion `include *` parses to), keeping the
-*  positions of elements that survive. */
-function refreshDeploymentViews(ws, environment) {
-	for (const v of ws.views.deploymentViews ?? []) {
-		if (v.environment !== environment) continue;
-		const existing = new Map(v.elements.map((e) => [e.id, e]));
-		v.elements = expandDeploymentElements(ws.model, v.environment, v.softwareSystemId).map((e) => existing.get(e.id) ?? e);
-	}
-}
-var createDeploymentSlice = (set, get) => ({
-	addDeploymentEnvironment: (name) => {
-		if (get().readOnly) return false;
-		const trimmed = name.trim();
-		if (!trimmed) return false;
-		let ok = false;
-		set((s) => {
-			if (!s.workspace) return;
-			if (envByName(s.workspace, trimmed)) {
-				ok = true;
-				return;
-			}
-			pushUndoSnapshot(s);
-			s.workspace.model.deploymentEnvironments ??= [];
-			s.workspace.model.deploymentEnvironments.push({
-				id: nanoid(8),
-				name: trimmed,
-				deploymentNodes: []
-			});
-			ok = true;
-		});
-		return ok;
-	},
-	addDeploymentNode: (environment, parentNodeId) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let created = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const env = envByName(s.workspace, environment);
-			if (!env) return;
-			const parent = parentNodeId ? nodeById(env, parentNodeId) : void 0;
-			if (parentNodeId && !parent) return;
-			pushUndoSnapshot(s);
-			const node = {
-				id,
-				type: "deploymentNode",
-				name: "New Deployment Node",
-				tags: ["Element", "Deployment Node"],
-				properties: {},
-				children: [],
-				infrastructureNodes: [],
-				containerInstances: [],
-				softwareSystemInstances: []
-			};
-			(parent ? parent.children : env.deploymentNodes).push(node);
-			refreshDeploymentViews(s.workspace, environment);
-			s.layoutVersion += 1;
-			created = true;
-		});
-		return created ? id : "";
-	},
-	addInfrastructureNode: (environment, hostNodeId) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let created = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const env = envByName(s.workspace, environment);
-			const host = env ? nodeById(env, hostNodeId) : void 0;
-			if (!host) return;
-			pushUndoSnapshot(s);
-			host.infrastructureNodes.push({
-				id,
-				type: "infrastructureNode",
-				name: "New Infrastructure Node",
-				tags: ["Element", "Infrastructure Node"],
-				properties: {}
-			});
-			refreshDeploymentViews(s.workspace, environment);
-			s.layoutVersion += 1;
-			created = true;
-		});
-		return created ? id : "";
-	},
-	addContainerInstance: (environment, hostNodeId, containerId) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let created = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			const env = envByName(ws, environment);
-			const host = env ? nodeById(env, hostNodeId) : void 0;
-			const containerExists = ws.model.softwareSystems.some((sys) => sys.containers.some((c) => c.id === containerId));
-			if (!host || !containerExists) return;
-			pushUndoSnapshot(s);
-			host.containerInstances.push({
-				id,
-				type: "containerInstance",
-				containerId,
-				tags: ["Container Instance"],
-				properties: {}
-			});
-			refreshDeploymentViews(ws, environment);
-			s.layoutVersion += 1;
-			created = true;
-		});
-		return created ? id : "";
-	},
-	addSoftwareSystemInstance: (environment, hostNodeId, softwareSystemId) => {
-		if (get().readOnly) return "";
-		const id = nanoid(8);
-		let created = false;
-		set((s) => {
-			if (!s.workspace) return;
-			const ws = s.workspace;
-			const env = envByName(ws, environment);
-			const host = env ? nodeById(env, hostNodeId) : void 0;
-			if (!host || !ws.model.softwareSystems.some((sys) => sys.id === softwareSystemId)) return;
-			pushUndoSnapshot(s);
-			host.softwareSystemInstances.push({
-				id,
-				type: "softwareSystemInstance",
-				softwareSystemId,
-				tags: ["Software System Instance"],
-				properties: {}
-			});
-			refreshDeploymentViews(ws, environment);
-			s.layoutVersion += 1;
-			created = true;
-		});
-		return created ? id : "";
-	},
-	updateDeploymentElement: (environment, id, patch) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const env = envByName(s.workspace, environment);
-		if (!env) return;
-		let target;
-		walkDeploymentNodes(env, (node) => {
-			if (node.id === id) target = node;
-			for (const infra of node.infrastructureNodes) if (infra.id === id) target = infra;
-		});
-		if (!target) return;
-		let changed = false;
-		const name = patch.name?.trim();
-		if (name && name !== target.name) changed = true;
-		if ("technology" in patch && patch.technology !== target.technology) changed = true;
-		if ("description" in patch && patch.description !== target.description) changed = true;
-		if ("documents" in patch && patch.documents !== target.documents) changed = true;
-		if (!changed) return;
-		pushUndoSnapshot(s);
-		if (name) target.name = name;
-		if ("technology" in patch) target.technology = patch.technology || void 0;
-		if ("description" in patch) target.description = patch.description || void 0;
-		if ("documents" in patch) target.documents = patch.documents?.length ? patch.documents : void 0;
-	}),
-	renameDeploymentElement: (environment, id, name) => set((s) => {
-		if (s.readOnly) return;
-		if (!s.workspace) return;
-		const env = envByName(s.workspace, environment);
-		if (!env) return;
-		const trimmed = name.trim();
-		if (!trimmed) return;
-		let target;
-		walkDeploymentNodes(env, (node) => {
-			if (node.id === id) target = node;
-			for (const infra of node.infrastructureNodes) if (infra.id === id) target = infra;
-		});
-		if (!target || target.name === trimmed) return;
-		pushUndoSnapshot(s);
-		target.name = trimmed;
-	})
-});
-//#endregion
-//#region src/store/workspace.ts
-/**
-* Workspace store — composed of per-domain slices in ./slices/. Each slice
-* is a self-contained {state + actions} module that operates on the shared
-* WorkspaceState; cross-slice action calls go through get() / set().
-*
-* State shape: see workspace-types.ts.
-* Undo helpers (used by every workspace-mutating slice): see internals.ts.
-*/
-var useWorkspaceStore = create()(immer((...a) => ({
-	...createFilterSlice(...a),
-	...createUiSlice(...a),
-	...createSelectionSlice(...a),
-	...createNavigationSlice(...a),
-	...createLifecycleSlice(...a),
-	...createElementSlice(...a),
-	...createGroupSlice(...a),
-	...createRelationshipSlice(...a),
-	...createViewSlice(...a),
-	...createDynamicStepSlice(...a),
-	...createDeploymentSlice(...a),
-	...createTagStyleSlice(...a),
-	...createUndoSlice(...a)
-})));
 //#endregion
 //#region src/lib/docPath.ts
 var MARKDOWN_EXTENSIONS = [".md", ".markdown"];
@@ -4260,6 +2534,97 @@ function discoverWorkspace(opts) {
 	matches.sort();
 	if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No .dsl file found under ${root}. Pass --file <path>.`);
 	if (matches.length > 1) throw new CliFailure("MULTIPLE_WORKSPACES", "Several .dsl files found. Pass --file <path> or pin one in .c4hero/config.json.", matches.map((m) => path.relative(root, m)));
+	return matches[0];
+}
+//#endregion
+//#region src/cli/resolve.ts
+var MAX_SUGGESTIONS = 5;
+/** Every model element mapped to its parent (undefined for top level). */
+function parentMap(ws) {
+	const parents = /* @__PURE__ */ new Map();
+	for (const p of ws.model.people) parents.set(p.id, void 0);
+	for (const sys of ws.model.softwareSystems) {
+		parents.set(sys.id, void 0);
+		for (const c of sys.containers) {
+			parents.set(c.id, sys);
+			for (const comp of c.components) parents.set(comp.id, c);
+		}
+	}
+	return parents;
+}
+function allElements$2(ws) {
+	const out = [];
+	forEachElementHelper(ws, (el) => {
+		out.push(el);
+	});
+	return out;
+}
+function childrenOf(el) {
+	if (el.type === "softwareSystem") return el.containers;
+	if (el.type === "container") return el.components;
+	return [];
+}
+/** Classic Levenshtein distance, two-row. */
+function editDistance(a, b) {
+	let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+	for (let i = 1; i <= a.length; i++) {
+		const cur = [i];
+		for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+		prev = cur;
+	}
+	return prev[b.length];
+}
+/** Up to 5 element ids closest to `ref` by edit distance over ids and names. */
+function suggestElements(ws, ref) {
+	const needle = ref.toLowerCase();
+	return allElements$2(ws).map((el) => ({
+		id: el.id,
+		score: Math.min(editDistance(needle, el.id.toLowerCase()), editDistance(needle, el.name.toLowerCase()))
+	})).sort((a, b) => a.score - b.score || a.id.localeCompare(b.id)).slice(0, MAX_SUGGESTIONS).map((s) => s.id);
+}
+function resolveHierarchical(ws, ref) {
+	const segments = ref.split(".");
+	if (segments.length < 2) return void 0;
+	let current = allElements$2(ws).filter((el) => el.id === segments[0] && parentMap(ws).get(el.id) === void 0)[0];
+	for (const seg of segments.slice(1)) {
+		if (!current) return void 0;
+		current = childrenOf(current).find((c) => c.id === seg);
+	}
+	return current;
+}
+/** Resolves `<ref>`: an identifier (flat or hierarchical `a.b.c`), then a unique
+*  exact element name. Throws AMBIGUOUS (with candidate ids) or NOT_FOUND
+*  (with up to 5 closest ids). */
+function resolveElement(ws, ref) {
+	const elements = allElements$2(ws);
+	const byId = elements.find((el) => el.id === ref);
+	if (byId) return byId;
+	const hierarchical = resolveHierarchical(ws, ref);
+	if (hierarchical) return hierarchical;
+	const byName = elements.filter((el) => el.name === ref);
+	if (byName.length === 1) return byName[0];
+	if (byName.length > 1) throw new CliFailure("AMBIGUOUS", `'${ref}' matches ${byName.length} elements by name. Use an identifier.`, byName.map((el) => el.id));
+	throw new CliFailure("NOT_FOUND", `No element '${ref}'.`, suggestElements(ws, ref));
+}
+function describeRel(r) {
+	return r.description ? `${r.id} (${r.description})` : r.id;
+}
+/** Resolves `<relRef>`: a relationship id, or `<srcRef>-><dstRef>` with an
+*  optional `--match` description to pick among parallel edges. */
+function resolveRelationship(ws, ref, match) {
+	const byId = ws.model.relationships.find((r) => r.id === ref);
+	if (byId) return byId;
+	const arrow = ref.indexOf("->");
+	if (arrow === -1) throw new CliFailure("NOT_FOUND", `No relationship '${ref}'.`, ws.model.relationships.slice(0, MAX_SUGGESTIONS).map(describeRel));
+	const src = resolveElement(ws, ref.slice(0, arrow).trim());
+	const dst = resolveElement(ws, ref.slice(arrow + 2).trim());
+	let matches = ws.model.relationships.filter((r) => r.sourceId === src.id && r.destinationId === dst.id);
+	if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No relationship from '${src.id}' to '${dst.id}'.`);
+	if (match !== void 0) {
+		matches = matches.filter((r) => r.description === match);
+		if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No relationship from '${src.id}' to '${dst.id}' with description '${match}'.`);
+	}
+	if (matches.length > 1) throw new CliFailure("AMBIGUOUS", `${matches.length} relationships from '${src.id}' to '${dst.id}'. Give the current description (--match, or match in a plan) or a relationship id.`, matches.map(describeRel));
 	return matches[0];
 }
 //#endregion
@@ -7701,61 +6066,53 @@ function parseDSL(input) {
 function serializeDSL(workspace) {
 	return serialize(workspace);
 }
-//#endregion
-//#region src/lib/logger.ts
-var LEVEL_PRIORITY = {
-	debug: 0,
-	info: 1,
-	warn: 2,
-	error: 3
-};
-var minLevel = "warn";
-var transports = [];
-/** Per-session correlation ID for grouping a user's events in external transports. */
-var sessionId = (() => {
-	try {
-		const g = globalThis;
-		if (g.crypto?.randomUUID) return g.crypto.randomUUID();
-		if (g.crypto?.getRandomValues) {
-			const bytes = /* @__PURE__ */ new Uint8Array(8);
-			g.crypto.getRandomValues(bytes);
-			return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-		}
-	} catch {}
-	return Math.random().toString(36).slice(2, 18);
-})();
-function consoleTransport(entry) {
-	const prefix = `[c4hero][${entry.component}]`;
-	const consoleFn = entry.level === "error" ? console.error : entry.level === "warn" ? console.warn : entry.level === "info" ? console.info : console.debug;
-	if (entry.data !== void 0) consoleFn(prefix, entry.message, entry.data);
-	else consoleFn(prefix, entry.message);
+/** Edge ids come from sidecar JSON keys. These would reach Object.prototype
+*  machinery when used as plain-object keys, so they are never stored. */
+var UNSAFE_KEYS = /* @__PURE__ */ new Set([
+	"__proto__",
+	"constructor",
+	"prototype"
+]);
+function isSafeRouteKey(key) {
+	return key.length > 0 && !UNSAFE_KEYS.has(key);
 }
-function emit(entry) {
-	if (LEVEL_PRIORITY[entry.level] < LEVEL_PRIORITY[minLevel]) return;
-	consoleTransport(entry);
-	for (const transport of transports) try {
-		transport(entry);
-	} catch {}
+function clampStepPosition(value) {
+	return Math.min(1, Math.max(0, value));
 }
-/** Create a namespaced logger. The `component` string is included in every log entry
-*  so you can filter by source in the console or in your transport. */
-function createLogger(component) {
-	function log(level, message, data) {
-		emit({
-			level,
-			component,
-			message,
-			data,
-			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-			sessionId
-		});
+function isEdgeRoute(value) {
+	return isRecord(value) && isFiniteNumber(value.stepPosition) && value.stepPosition >= 0 && value.stepPosition <= 1;
+}
+/** Copy only well-formed, safely keyed routes into a fresh object. Returns
+*  undefined when nothing survives, so views without routes stay clean. */
+function sanitizeEdgeRoutes(value) {
+	if (!isRecord(value)) return void 0;
+	const out = {};
+	let any = false;
+	for (const [key, route] of Object.entries(value)) {
+		if (!isSafeRouteKey(key) || !isEdgeRoute(route)) continue;
+		out[key] = { stepPosition: route.stepPosition };
+		any = true;
 	}
-	return {
-		debug: (message, data) => log("debug", message, data),
-		info: (message, data) => log("info", message, data),
-		warn: (message, data) => log("warn", message, data),
-		error: (message, data) => log("error", message, data)
-	};
+	return any ? out : void 0;
+}
+/** Dynamic-view step edges are keyed `relId#index`. When steps move or are
+*  deleted, carry each step's route to its new index (or drop it when
+*  `mapIndex` returns undefined) so routes stay with the step they shaped. */
+function remapStepRoutes(view, mapIndex) {
+	if (!view.edgeRoutes) return;
+	const next = {};
+	for (const [key, route] of Object.entries(view.edgeRoutes)) {
+		const hash = key.lastIndexOf("#");
+		const index = hash >= 0 ? Number(key.slice(hash + 1)) : NaN;
+		if (!Number.isInteger(index)) {
+			next[key] = route;
+			continue;
+		}
+		const mapped = mapIndex(index);
+		if (mapped === void 0) continue;
+		next[`${key.slice(0, hash)}#${mapped}`] = route;
+	}
+	view.edgeRoutes = Object.keys(next).length > 0 ? next : void 0;
 }
 //#endregion
 //#region src/lib/filenames.ts
@@ -7795,7 +6152,7 @@ function isValidStatus(v) {
 function isValidLineStyle(v) {
 	return typeof v === "string" && VALID_LINE_STYLES.has(v);
 }
-var log$1 = createLogger("sidecar");
+var log = createLogger("sidecar");
 function isSidecarElement(value) {
 	if (!isRecord(value)) return false;
 	if ("status" in value && value.status !== void 0 && !isValidStatus(value.status)) return false;
@@ -7940,7 +6297,7 @@ function parseSidecar(json) {
 		const data = JSON.parse(json);
 		return isSidecarData(data) ? data : null;
 	} catch (err) {
-		log$1.warn("Failed to parse sidecar JSON", err);
+		log.warn("Failed to parse sidecar JSON", err);
 		return null;
 	}
 }
@@ -7956,6 +6313,2095 @@ function parseWorkspaceDocument({ content, fallbackName, sidecarJson }) {
 		errors
 	};
 }
+//#endregion
+//#region node_modules/zustand/esm/vanilla.mjs
+var createStoreImpl = (createState) => {
+	let state;
+	const listeners = /* @__PURE__ */ new Set();
+	const setState = (partial, replace) => {
+		const nextState = typeof partial === "function" ? partial(state) : partial;
+		if (!Object.is(nextState, state)) {
+			const previousState = state;
+			state = (replace != null ? replace : typeof nextState !== "object" || nextState === null) ? nextState : Object.assign({}, state, nextState);
+			listeners.forEach((listener) => listener(state, previousState));
+		}
+	};
+	const getState = () => state;
+	const getInitialState = () => initialState;
+	const subscribe = (listener) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	};
+	const api = {
+		setState,
+		getState,
+		getInitialState,
+		subscribe
+	};
+	const initialState = state = createState(setState, getState, api);
+	return api;
+};
+var createStore = ((createState) => createState ? createStoreImpl(createState) : createStoreImpl);
+//#endregion
+//#region node_modules/react/cjs/react.production.js
+/**
+* @license React
+* react.production.js
+*
+* Copyright (c) Meta Platforms, Inc. and affiliates.
+*
+* This source code is licensed under the MIT license found in the
+* LICENSE file in the root directory of this source tree.
+*/
+var require_react_production = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var ReactNoopUpdateQueue = {
+		isMounted: function() {
+			return !1;
+		},
+		enqueueForceUpdate: function() {},
+		enqueueReplaceState: function() {},
+		enqueueSetState: function() {}
+	};
+	var assign = Object.assign;
+	var emptyObject = {};
+	function Component(props, context, updater) {
+		this.props = props;
+		this.context = context;
+		this.refs = emptyObject;
+		this.updater = updater || ReactNoopUpdateQueue;
+	}
+	Component.prototype.isReactComponent = {};
+	Component.prototype.setState = function(partialState, callback) {
+		if ("object" !== typeof partialState && "function" !== typeof partialState && null != partialState) throw Error("takes an object of state variables to update or a function which returns an object of state variables.");
+		this.updater.enqueueSetState(this, partialState, callback, "setState");
+	};
+	Component.prototype.forceUpdate = function(callback) {
+		this.updater.enqueueForceUpdate(this, callback, "forceUpdate");
+	};
+	function ComponentDummy() {}
+	ComponentDummy.prototype = Component.prototype;
+	function PureComponent(props, context, updater) {
+		this.props = props;
+		this.context = context;
+		this.refs = emptyObject;
+		this.updater = updater || ReactNoopUpdateQueue;
+	}
+	var pureComponentPrototype = PureComponent.prototype = new ComponentDummy();
+	pureComponentPrototype.constructor = PureComponent;
+	assign(pureComponentPrototype, Component.prototype);
+	pureComponentPrototype.isPureReactComponent = !0;
+	Array.isArray;
+	var ReactSharedInternals = {
+		H: null,
+		A: null,
+		T: null,
+		S: null
+	};
+	exports.useCallback = function(callback, deps) {
+		return ReactSharedInternals.H.useCallback(callback, deps);
+	};
+	exports.useDebugValue = function() {};
+	exports.useSyncExternalStore = function(subscribe, getSnapshot, getServerSnapshot) {
+		return ReactSharedInternals.H.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+	};
+}));
+//#endregion
+//#region node_modules/zustand/esm/react.mjs
+var import_react = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_react_production();
+})))(), 1);
+var identity = (arg) => arg;
+function useStore(api, selector = identity) {
+	const slice = import_react.useSyncExternalStore(api.subscribe, import_react.useCallback(() => selector(api.getState()), [api, selector]), import_react.useCallback(() => selector(api.getInitialState()), [api, selector]));
+	import_react.useDebugValue(slice);
+	return slice;
+}
+var createImpl = (createState) => {
+	const api = createStore(createState);
+	const useBoundStore = (selector) => useStore(api, selector);
+	Object.assign(useBoundStore, api);
+	return useBoundStore;
+};
+var create = ((createState) => createState ? createImpl(createState) : createImpl);
+//#endregion
+//#region node_modules/zustand/esm/middleware/immer.mjs
+var immerImpl = (initializer) => (set, get, store) => {
+	store.setState = (updater, replace, ...args) => {
+		return set(typeof updater === "function" ? produce(updater) : updater, replace, ...args);
+	};
+	return initializer(store.setState, get, store);
+};
+var immer = immerImpl;
+//#endregion
+//#region src/store/slices/filter-slice.ts
+var createFilterSlice = (set) => ({
+	activeTagFilter: [],
+	activeStatusFilter: [],
+	activeTechFilter: [],
+	activeTeamFilter: [],
+	lastClearedHighlightFilters: null,
+	tagFilterMode: "any",
+	statusFilterMode: "any",
+	techFilterMode: "all",
+	teamFilterMode: "any",
+	setActiveTagFilter: (tags) => set({ activeTagFilter: tags }),
+	toggleActiveTagFilter: (tag) => set((s) => {
+		const idx = s.activeTagFilter.indexOf(tag);
+		if (idx >= 0) s.activeTagFilter.splice(idx, 1);
+		else s.activeTagFilter.push(tag);
+	}),
+	setActiveStatusFilter: (statuses) => set({ activeStatusFilter: statuses }),
+	toggleActiveStatusFilter: (status) => set((s) => {
+		const idx = s.activeStatusFilter.indexOf(status);
+		if (idx >= 0) s.activeStatusFilter.splice(idx, 1);
+		else s.activeStatusFilter.push(status);
+	}),
+	setActiveTechFilter: (techs) => set({ activeTechFilter: techs }),
+	toggleActiveTechFilter: (tech) => set((s) => {
+		const idx = s.activeTechFilter.indexOf(tech);
+		if (idx >= 0) s.activeTechFilter.splice(idx, 1);
+		else s.activeTechFilter.push(tech);
+	}),
+	setActiveTeamFilter: (teams) => set({ activeTeamFilter: teams }),
+	toggleActiveTeamFilter: (team) => set((s) => {
+		const idx = s.activeTeamFilter.indexOf(team);
+		if (idx >= 0) s.activeTeamFilter.splice(idx, 1);
+		else s.activeTeamFilter.push(team);
+	}),
+	clearAllHighlightFilters: () => set({
+		activeTagFilter: [],
+		activeStatusFilter: [],
+		activeTechFilter: [],
+		activeTeamFilter: [],
+		lastClearedHighlightFilters: null
+	}),
+	restoreHighlightFilters: () => set((s) => {
+		const stash = s.lastClearedHighlightFilters;
+		if (!stash) return;
+		s.activeTagFilter = stash.activeTagFilter;
+		s.activeStatusFilter = stash.activeStatusFilter;
+		s.activeTechFilter = stash.activeTechFilter;
+		s.activeTeamFilter = stash.activeTeamFilter;
+		s.lastClearedHighlightFilters = null;
+	}),
+	dismissClearedHighlightFiltersHint: () => set({ lastClearedHighlightFilters: null }),
+	setTagFilterMode: (mode) => set({ tagFilterMode: mode }),
+	setStatusFilterMode: (mode) => set({ statusFilterMode: mode }),
+	setTechFilterMode: (mode) => set({ techFilterMode: mode }),
+	setTeamFilterMode: (mode) => set({ teamFilterMode: mode })
+});
+//#endregion
+//#region node_modules/nanoid/url-alphabet/index.js
+var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
+//#endregion
+//#region node_modules/nanoid/index.js
+var GET_RANDOM_LIMIT = 65536;
+function fillRandom(buffer) {
+	let from = 0;
+	while (from < buffer.length) {
+		let to = Math.min(from + GET_RANDOM_LIMIT, buffer.length);
+		crypto.getRandomValues(buffer.subarray(from, to));
+		from = to;
+	}
+}
+function random(bytes) {
+	bytes |= 0;
+	if (bytes < 0) throw new RangeError("Wrong ID size");
+	let buffer = Buffer.allocUnsafe(bytes);
+	fillRandom(buffer);
+	return buffer;
+}
+function customRandom(alphabet, defaultSize, getRandom) {
+	let safeByteCutoff = 256 - 256 % alphabet.length;
+	if (safeByteCutoff === 256) {
+		let mask = alphabet.length - 1;
+		return (size = defaultSize) => {
+			if (!size) return "";
+			let id = "";
+			while (true) {
+				let bytes = getRandom(size);
+				let i = size;
+				while (i--) {
+					id += alphabet[bytes[i] & mask];
+					if (id.length >= size) return id;
+				}
+			}
+		};
+	}
+	let step = Math.ceil(409.6 * defaultSize / safeByteCutoff);
+	return (size = defaultSize) => {
+		if (!size) return "";
+		let id = "";
+		while (true) {
+			let bytes = getRandom(step);
+			let i = step;
+			while (i--) if (bytes[i] < safeByteCutoff) {
+				id += alphabet[bytes[i] % alphabet.length];
+				if (id.length >= size) return id;
+			}
+		}
+	};
+}
+var POOL_MAX = GET_RANDOM_LIMIT / 2;
+function customAlphabet(alphabet, defaultSize = 21) {
+	if (typeof alphabet !== "string" || !alphabet || alphabet.length > 256) return customRandom(alphabet, defaultSize, random);
+	for (let i = 0; i < alphabet.length; i++) if (alphabet.charCodeAt(i) > 255) return customRandom(alphabet, defaultSize, random);
+	let charCodes = Uint8Array.from(alphabet, (str) => {
+		return str.charCodeAt(0);
+	});
+	let alphabetLen = alphabet.length;
+	let mask = (2 << 31 - Math.clz32(alphabetLen - 1 | 1)) - 1;
+	let pool = "";
+	let poolOffset = 0;
+	let poolNext = 0;
+	return (size = defaultSize) => {
+		size |= 0;
+		if (size < 0) throw new RangeError("Wrong ID size");
+		if (size === 0) return "";
+		if (poolOffset + size > pool.length) {
+			let target = Math.max(poolNext, size);
+			poolNext = Math.min(target * 16, POOL_MAX);
+			let buffer = Buffer.allocUnsafe(target);
+			if (mask === alphabetLen - 1) {
+				fillRandom(buffer);
+				for (let i = 0; i < target; i++) buffer[i] = charCodes[buffer[i] & mask];
+			} else {
+				let randomBytes = Buffer.allocUnsafe(Math.ceil(1.6 * (mask + 1) * target / alphabetLen));
+				let accepted = 0;
+				while (accepted < target) {
+					fillRandom(randomBytes);
+					for (let i = 0; i < randomBytes.length; i++) {
+						let index = randomBytes[i] & mask;
+						if (index < alphabetLen) {
+							buffer[accepted++] = charCodes[index];
+							if (accepted === target) break;
+						}
+					}
+				}
+			}
+			pool = buffer.toString("latin1");
+			poolOffset = 0;
+		}
+		poolOffset += size;
+		return pool.substring(poolOffset - size, poolOffset);
+	};
+}
+customAlphabet(urlAlphabet);
+//#endregion
+//#region src/store/internals.ts
+var nanoid = customAlphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 8);
+/** Resolve the pre-mutation workspace reference suitable for the undo stack.
+*  Inside an Immer producer, original(draft) returns the pre-produce ref —
+*  immutable, structurally shared with the next state. Outside a producer
+*  (e.g. test setState shortcuts), s.workspace is already a stable snapshot. */
+function undoSnapshot(s) {
+	if (!s.workspace) return null;
+	return isDraft(s.workspace) ? original(s.workspace) : s.workspace;
+}
+/** Append the pre-produce workspace snapshot to undoStack and clear redoStack
+*  in place. Safe to call before OR after mutations — original() always
+*  returns the pre-produce ref, so position within the producer doesn't
+*  matter. */
+function pushUndoSnapshot(s) {
+	if (s.batchApplying) return;
+	const snapshot = undoSnapshot(s);
+	if (!snapshot) return;
+	s.undoStack.push(snapshot);
+	if (s.undoStack.length > 25) s.undoStack.splice(0, s.undoStack.length - 25);
+	s.redoStack.length = 0;
+}
+//#endregion
+//#region src/store/slices/ui-slice.ts
+var batchBaseWs = null;
+var batchRedo = [];
+var batchUndo = [];
+var createUiSlice = (set, get) => ({
+	leftPanelOpen: true,
+	rightPanelOpen: true,
+	searchOpen: false,
+	commandPaletteOpen: false,
+	iconListDialogOpen: false,
+	canvasSettingsOpen: false,
+	aiPanelOpen: false,
+	aiPanelFeature: null,
+	aiSettingsOpen: false,
+	aiPanelBusy: false,
+	batchApplying: false,
+	canvasGuideOpen: false,
+	addElementPanelOpen: false,
+	highlighterOpenFacet: null,
+	viewsPanelOpen: false,
+	createViewDialogOpen: false,
+	exportProposalDialogOpen: false,
+	pendingDelete: null,
+	presentationMode: false,
+	minimapEnabled: true,
+	snapToGrid: false,
+	multiSelectMode: false,
+	viewMode: false,
+	toggleLeftPanel: () => set((s) => {
+		s.leftPanelOpen = !s.leftPanelOpen;
+	}),
+	toggleRightPanel: () => set((s) => {
+		s.rightPanelOpen = !s.rightPanelOpen;
+	}),
+	setLeftPanelOpen: (open) => set({ leftPanelOpen: open }),
+	setRightPanelOpen: (open) => set({ rightPanelOpen: open }),
+	setSearchOpen: (open) => set({
+		searchOpen: open,
+		commandPaletteOpen: false
+	}),
+	setCommandPaletteOpen: (open) => set({
+		commandPaletteOpen: open,
+		searchOpen: false
+	}),
+	setIconListDialogOpen: (open) => set({
+		iconListDialogOpen: open,
+		commandPaletteOpen: false
+	}),
+	setCanvasSettingsOpen: (open) => set({
+		canvasSettingsOpen: open,
+		commandPaletteOpen: false
+	}),
+	setAiPanelOpen: (open, feature) => set((s) => {
+		s.aiPanelOpen = open;
+		s.aiPanelFeature = open ? feature ?? null : null;
+		s.commandPaletteOpen = false;
+	}),
+	setAiSettingsOpen: (open) => set((s) => {
+		s.aiSettingsOpen = open;
+		s.commandPaletteOpen = false;
+		if (open) {
+			s.aiPanelOpen = true;
+			s.aiPanelFeature = null;
+		}
+	}),
+	clearAiPanelFeature: () => set({ aiPanelFeature: null }),
+	setAiPanelBusy: (busy) => set({ aiPanelBusy: busy }),
+	setBatchApplying: (on) => {
+		if (on && get().readOnly) return;
+		if (on && !get().batchApplying) {
+			batchBaseWs = get().workspace ?? null;
+			batchRedo = get().redoStack.slice();
+			batchUndo = get().undoStack.slice();
+			set((s) => {
+				pushUndoSnapshot(s);
+				s.batchApplying = true;
+			});
+		} else if (!on && get().batchApplying) {
+			const unchanged = get().workspace === batchBaseWs;
+			set((s) => {
+				if (unchanged) {
+					s.undoStack = batchUndo;
+					s.redoStack = batchRedo;
+				}
+				s.batchApplying = false;
+			});
+			batchBaseWs = null;
+			batchRedo = [];
+			batchUndo = [];
+		} else set((s) => {
+			s.batchApplying = on;
+		});
+	},
+	setCanvasGuideOpen: (open) => set({
+		canvasGuideOpen: open,
+		commandPaletteOpen: false
+	}),
+	setAddElementPanelOpen: (open) => set({
+		addElementPanelOpen: open,
+		commandPaletteOpen: false
+	}),
+	setHighlighterOpenFacet: (facet) => set({
+		highlighterOpenFacet: facet,
+		commandPaletteOpen: false
+	}),
+	setViewsPanelOpen: (open) => set({ viewsPanelOpen: open }),
+	toggleViewsPanel: () => set((s) => {
+		s.viewsPanelOpen = !s.viewsPanelOpen;
+	}),
+	setCreateViewDialogOpen: (open) => set({
+		createViewDialogOpen: open,
+		commandPaletteOpen: false
+	}),
+	setExportProposalDialogOpen: (open) => set({
+		exportProposalDialogOpen: open,
+		commandPaletteOpen: false
+	}),
+	toggleMinimap: () => set((s) => {
+		s.minimapEnabled = !s.minimapEnabled;
+	}),
+	toggleSnapToGrid: () => set((s) => {
+		s.snapToGrid = !s.snapToGrid;
+	}),
+	setMultiSelectMode: (on) => set({ multiSelectMode: on }),
+	setViewMode: (on) => set({ viewMode: on }),
+	setPresentationMode: (on) => set({ presentationMode: on }),
+	confirmDelete: (payload, onConfirm) => set({ pendingDelete: typeof payload === "string" ? {
+		message: payload,
+		onConfirm
+	} : {
+		message: payload.message,
+		impact: payload.impact,
+		onConfirm
+	} }),
+	cancelDelete: () => set({ pendingDelete: null })
+});
+//#endregion
+//#region src/store/slices/selection-slice.ts
+var createSelectionSlice = (set) => ({
+	selectedElementIds: [],
+	selectedRelationshipId: null,
+	selectedEdgeId: null,
+	selectedGroupId: null,
+	selectElements: (ids) => set((s) => {
+		s.selectedElementIds = ids;
+		s.selectedRelationshipId = null;
+		s.selectedGroupId = null;
+		if (ids.length > 0) s.highlighterOpenFacet = null;
+	}),
+	selectRelationship: (id, edgeId) => set((s) => {
+		s.selectedRelationshipId = id;
+		s.selectedEdgeId = edgeId ?? null;
+		s.selectedElementIds = [];
+		s.selectedGroupId = null;
+		if (id) s.highlighterOpenFacet = null;
+	}),
+	selectGroup: (id) => set((s) => {
+		s.selectedGroupId = id;
+		s.selectedElementIds = [];
+		s.selectedRelationshipId = null;
+		if (id) s.highlighterOpenFacet = null;
+	}),
+	clearSelection: () => set({
+		selectedElementIds: [],
+		selectedRelationshipId: null,
+		selectedEdgeId: null,
+		selectedGroupId: null
+	})
+});
+//#endregion
+//#region src/store/workspace-selectors.ts
+function getFirstViewKey(workspace) {
+	return allViewsOf(workspace)[0]?.key ?? null;
+}
+function findChildView(workspace, elementId, currentViewKey) {
+	const element = findElementHelper(workspace, elementId);
+	if (!element) return void 0;
+	if (element.type === "softwareSystem") {
+		const container = workspace.views.containerViews.find((v) => v.softwareSystemId === elementId);
+		if (container) return container;
+		const context = workspace.views.systemContextViews.find((v) => v.softwareSystemId === elementId);
+		if (context && context.key !== currentViewKey) return context;
+		return;
+	}
+	if (element.type === "container") return workspace.views.componentViews.find((v) => v.containerId === elementId);
+}
+/** Determine whether an element can be "zoomed into". Unlike canDrillInto, this
+*  does NOT require a child view (or even child elements) to exist — the zoom-in
+*  flow prompts to create one, and empty views are a valid starting point for
+*  adding the first containers/components. */
+function getZoomTarget(workspace, elementId) {
+	const element = findElementHelper(workspace, elementId);
+	if (!element) return null;
+	if (element.type === "softwareSystem" && element.location !== "External") return {
+		elementName: element.name,
+		targetType: "container"
+	};
+	if (element.type === "container") return {
+		elementName: element.name,
+		targetType: "component"
+	};
+	return null;
+}
+/**
+* The focal-scope element ID for `view` — the element the view is *about*:
+* the system whose context/containers a view shows, or the container whose
+* components a view shows. Returns undefined for landscape views (no focal
+* element) and for unknown view shapes.
+*
+* Single source of truth — every focal-scope check (Backspace guard, Trash
+* guard, AddElementPanel filter, removeElementsFromView guard, deleteElements
+* defense-in-depth) routes through here so the rule can never quietly drift.
+*/
+function getFocalScopeId(view) {
+	if (!view) return void 0;
+	switch (view.type) {
+		case "systemContext":
+		case "container": return view.softwareSystemId;
+		case "component": return view.containerId;
+		default: return;
+	}
+}
+//#endregion
+//#region src/lib/announce.ts
+/** Announce a message to screen readers via the live region */
+function announce(message) {
+	if (typeof document === "undefined") return;
+	const el = document.getElementById("c4hero-live");
+	if (el) {
+		el.textContent = "";
+		(typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => globalThis.setTimeout(() => cb(globalThis.performance?.now() ?? Date.now()), 0))(() => {
+			el.textContent = message;
+		});
+	}
+}
+//#endregion
+//#region src/store/slices/navigation-slice.ts
+/** If any Highlighter filter is non-empty, snapshot all four into
+*  `lastClearedHighlightFilters` and clear the active filters. Idempotent
+*  when filters are empty (preserves any pre-existing stash). Modes are
+*  preferences and are intentionally NOT touched. */
+function clearHighlightFiltersWithStash(s) {
+	if (!(s.activeTagFilter.length > 0 || s.activeStatusFilter.length > 0 || s.activeTechFilter.length > 0 || s.activeTeamFilter.length > 0)) return false;
+	s.lastClearedHighlightFilters = {
+		activeTagFilter: [...s.activeTagFilter],
+		activeStatusFilter: [...s.activeStatusFilter],
+		activeTechFilter: [...s.activeTechFilter],
+		activeTeamFilter: [...s.activeTeamFilter]
+	};
+	s.activeTagFilter = [];
+	s.activeStatusFilter = [];
+	s.activeTechFilter = [];
+	s.activeTeamFilter = [];
+	return true;
+}
+var createNavigationSlice = (set, get) => ({
+	activeViewKey: null,
+	viewHistory: [],
+	pendingZoomConfirm: null,
+	createViewDefaults: null,
+	focusElementId: null,
+	focusRelationshipId: null,
+	clearFocusElement: () => set({ focusElementId: null }),
+	clearFocusRelationship: () => set({ focusRelationshipId: null }),
+	focusViewForElements: (ids) => set((s) => {
+		if (!s.workspace || ids.length === 0) return;
+		const idSet = new Set(ids);
+		const tiers = [
+			s.workspace.views.componentViews,
+			s.workspace.views.containerViews,
+			s.workspace.views.systemContextViews,
+			s.workspace.views.systemLandscapeViews
+		];
+		let best = null;
+		for (const tier of tiers) {
+			let bestCount = 0;
+			for (const v of tier) {
+				const count = v.elements.reduce((n, e) => n + (idSet.has(e.id) ? 1 : 0), 0);
+				if (count > bestCount) {
+					bestCount = count;
+					best = v.key;
+				}
+			}
+			if (best) break;
+		}
+		if (best && best !== s.activeViewKey) {
+			if (s.activeViewKey) s.viewHistory.push(s.activeViewKey);
+			s.activeViewKey = best;
+			clearSelectionDraft(s);
+			if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
+		}
+	}),
+	setActiveView: (key) => set((s) => {
+		const changed = s.activeViewKey !== key;
+		s.activeViewKey = key;
+		s.selectedElementIds = [];
+		s.selectedRelationshipId = null;
+		s.selectedGroupId = null;
+		if (changed && clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
+	}),
+	drillInto: (elementId) => set((s) => {
+		if (!s.workspace || !s.activeViewKey) return;
+		const childView = findChildView(s.workspace, elementId);
+		if (!childView) return;
+		if (childView.key === s.activeViewKey) return;
+		s.viewHistory.push(s.activeViewKey);
+		s.activeViewKey = childView.key;
+		s.selectedElementIds = [];
+		s.selectedRelationshipId = null;
+		s.selectedGroupId = null;
+		if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
+	}),
+	zoomInto: (elementId) => {
+		const s = get();
+		if (!s.workspace || !s.activeViewKey) return;
+		const childView = findChildView(s.workspace, elementId, s.activeViewKey);
+		if (childView && childView.key !== s.activeViewKey) {
+			get().drillInto(elementId);
+			return;
+		}
+		if (s.readOnly) return;
+		const target = getZoomTarget(s.workspace, elementId);
+		if (!target) return;
+		set({ pendingZoomConfirm: {
+			elementId,
+			elementName: target.elementName,
+			targetType: target.targetType
+		} });
+	},
+	confirmZoomCreate: () => {
+		if (get().readOnly) return;
+		const s = get();
+		const pending = s.pendingZoomConfirm;
+		if (!pending || !s.workspace) return;
+		const viewTypeName = pending.targetType === "container" ? "Container" : "Component";
+		const title = `${pending.elementName} — ${viewTypeName}s`;
+		const prevActive = s.activeViewKey;
+		get().addView(pending.targetType, pending.elementId, title);
+		if (prevActive) set((curr) => {
+			curr.viewHistory.push(prevActive);
+			curr.pendingZoomConfirm = null;
+		});
+		else set({ pendingZoomConfirm: null });
+	},
+	cancelZoomConfirm: () => set({ pendingZoomConfirm: null }),
+	openCreateViewFromZoom: () => {
+		if (get().readOnly) return;
+		const pending = get().pendingZoomConfirm;
+		if (!pending) return;
+		set({
+			pendingZoomConfirm: null,
+			createViewDefaults: {
+				type: pending.targetType,
+				scopeId: pending.elementId
+			},
+			createViewDialogOpen: true
+		});
+	},
+	setCreateViewDefaults: (defaults) => set({ createViewDefaults: defaults }),
+	navigateBack: () => set((s) => {
+		if (s.viewHistory.length === 0) return;
+		s.activeViewKey = s.viewHistory.pop();
+		s.selectedElementIds = [];
+		s.selectedRelationshipId = null;
+		s.selectedGroupId = null;
+		if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
+	}),
+	revealInView: (viewKey, target) => set((s) => {
+		if (s.activeViewKey !== viewKey) {
+			if (s.activeViewKey) s.viewHistory.push(s.activeViewKey);
+			s.activeViewKey = viewKey;
+			clearSelectionDraft(s);
+			if (clearHighlightFiltersWithStash(s)) announce("Highlighter cleared on view change");
+		}
+		if (target.kind === "element") {
+			s.selectedElementIds = [target.id];
+			s.selectedRelationshipId = null;
+			s.focusElementId = target.id;
+			s.focusRelationshipId = null;
+		} else {
+			s.selectedRelationshipId = target.id;
+			s.selectedEdgeId = null;
+			s.selectedElementIds = [];
+			s.focusRelationshipId = target.id;
+			s.focusElementId = null;
+		}
+		s.selectedGroupId = null;
+	})
+});
+//#endregion
+//#region src/store/slices/element-slice.ts
+/** Drop the ids from a view and prune relationship refs left without both endpoints. */
+function removeFromView(ws, view, ids) {
+	view.elements = view.elements.filter((e) => !ids.has(e.id));
+	const present = new Set(view.elements.map((e) => e.id));
+	const relById = new Map(ws.model.relationships.map((r) => [r.id, r]));
+	view.relationships = view.relationships.filter((r) => {
+		const rel = relById.get(r.id);
+		return !rel || present.has(rel.sourceId) && present.has(rel.destinationId);
+	});
+}
+/** Add an element to a view plus the relationships it has to elements already shown. */
+function addToScopedView(ws, view, id) {
+	if (!view.elements.some((e) => e.id === id)) view.elements.push({ id });
+	const present = new Set(view.elements.map((e) => e.id));
+	for (const r of ws.model.relationships) {
+		if (r.sourceId !== id && r.destinationId !== id) continue;
+		if (!present.has(r.sourceId) || !present.has(r.destinationId)) continue;
+		if (!view.relationships.some((vr) => vr.id === r.id)) view.relationships.push({ id: r.id });
+	}
+}
+/** The software system that owns a container or component (undefined for top-level elements). */
+function owningSystemId(ws, id) {
+	return ws.model.softwareSystems.find((sys) => sys.containers.some((c) => c.id === id || c.components.some((comp) => comp.id === id)))?.id;
+}
+/** Drop dynamic steps that stopped being valid for their view's scope because an endpoint
+*  left it: a system-scoped view only shows containers/components of that system, a
+*  container-scoped view only the components of that container. Steps that were already
+*  out of scope before the move are left alone. */
+function dropInvalidDynamicSteps(ws, movedId, moved, oldSystemId, oldContainerId) {
+	const relById = new Map(ws.model.relationships.map((r) => [r.id, r]));
+	for (const v of ws.views.dynamicViews ?? []) {
+		const scopeSystemId = v.softwareSystemId;
+		const scopeContainerId = v.containerId;
+		if (!scopeSystemId && !scopeContainerId) continue;
+		const leftScope = (endpoint) => {
+			if (!endpoint || !moved.has(endpoint)) return false;
+			if (scopeSystemId) return oldSystemId === scopeSystemId && owningSystemId(ws, endpoint) !== scopeSystemId;
+			return oldContainerId === scopeContainerId && endpoint === movedId;
+		};
+		const kept = v.relationships.filter((step) => {
+			const rel = relById.get(step.id);
+			return !(leftScope(step.sourceId ?? rel?.sourceId) || leftScope(step.destinationId ?? rel?.destinationId));
+		});
+		if (kept.length === v.relationships.length) continue;
+		v.relationships = kept;
+		normalizeDynamicView(ws, v);
+	}
+}
+var createElementSlice = (set, get) => ({
+	addPerson: (name, position, location) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		set((s) => {
+			if (!s.workspace) return;
+			pushUndoSnapshot(s);
+			const ws = s.workspace;
+			const person = {
+				id,
+				type: "person",
+				name: uniqueElementName(name, ws),
+				tags: ["Element", "Person"],
+				properties: {},
+				location: location ?? "Internal"
+			};
+			ws.model.people.push(person);
+			addToCurrentView(ws, s.activeViewKey, id, position, "person");
+			for (const v of ws.views.systemLandscapeViews) if (v.key !== s.activeViewKey && !v.elements.some((e) => e.id === id)) v.elements.push({ id });
+			selectCreated(s, id);
+		});
+		announce("Person created");
+		return id;
+	},
+	addSoftwareSystem: (name, position, location) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		set((s) => {
+			if (!s.workspace) return;
+			pushUndoSnapshot(s);
+			const ws = s.workspace;
+			const system = {
+				id,
+				type: "softwareSystem",
+				name: uniqueElementName(name, ws),
+				tags: ["Element", "Software System"],
+				properties: {},
+				containers: [],
+				location: location ?? "Internal"
+			};
+			ws.model.softwareSystems.push(system);
+			addToCurrentView(ws, s.activeViewKey, id, position, "softwareSystem");
+			for (const v of ws.views.systemLandscapeViews) if (v.key !== s.activeViewKey && !v.elements.some((e) => e.id === id)) v.elements.push({ id });
+			selectCreated(s, id);
+		});
+		get().revalidateScope();
+		announce("System created");
+		return id;
+	},
+	addContainer: (systemId, name, position, extraTag) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let added = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			const system = ws.model.softwareSystems.find((sys) => sys.id === systemId);
+			if (!system) return;
+			pushUndoSnapshot(s);
+			const tags = extraTag ? [
+				"Element",
+				"Container",
+				extraTag
+			] : ["Element", "Container"];
+			const container = {
+				id,
+				type: "container",
+				name: uniqueElementName(name, ws),
+				tags,
+				properties: {},
+				components: []
+			};
+			system.containers.push(container);
+			let placed = false;
+			for (const v of ws.views.containerViews) {
+				if (v.softwareSystemId !== systemId) continue;
+				if (!v.elements.some((e) => e.id === id)) v.elements.push(v.key === s.activeViewKey ? {
+					id,
+					x: position?.x,
+					y: position?.y
+				} : { id });
+				placed = true;
+			}
+			if (!placed) {
+				const vk = nanoid(8);
+				appendScopedView(ws, "container", systemId, `${system.name} — Containers`, vk);
+				if (!s.batchApplying) s.activeViewKey = vk;
+			}
+			selectCreated(s, id);
+			added = true;
+		});
+		if (added) {
+			get().revalidateScope();
+			announce("Container created");
+		}
+		return id;
+	},
+	addComponent: (containerId, name, position) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let added = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			for (const sys of ws.model.softwareSystems) {
+				const container = sys.containers.find((c) => c.id === containerId);
+				if (!container) continue;
+				pushUndoSnapshot(s);
+				const comp = {
+					id,
+					type: "component",
+					name: uniqueElementName(name, ws),
+					tags: ["Element", "Component"],
+					properties: {}
+				};
+				container.components.push(comp);
+				let placed = false;
+				for (const v of ws.views.componentViews) {
+					if (v.containerId !== containerId) continue;
+					if (!v.elements.some((e) => e.id === id)) v.elements.push(v.key === s.activeViewKey ? {
+						id,
+						x: position?.x,
+						y: position?.y
+					} : { id });
+					placed = true;
+				}
+				if (!placed) {
+					const vk = nanoid(8);
+					appendScopedView(ws, "component", containerId, `${container.name} — Components`, vk);
+					if (!s.batchApplying) s.activeViewKey = vk;
+				}
+				selectCreated(s, id);
+				added = true;
+				return;
+			}
+		});
+		if (added) announce("Component created");
+		return id;
+	},
+	updateElement: (id, patch) => set((s) => {
+		if (s.readOnly || !s.workspace) return;
+		if (!applyElementPatch(s.workspace, id, patch)) return;
+		pushUndoSnapshot(s);
+	}),
+	updateElementLive: (id, patch) => set((s) => {
+		if (s.readOnly || !s.workspace) return;
+		applyElementPatch(s.workspace, id, patch);
+	}),
+	updateElementTechnology: (id, technology) => set((s) => {
+		if (s.readOnly || !s.workspace) return;
+		if (!applyElementPatch(s.workspace, id, { technology })) return;
+		pushUndoSnapshot(s);
+	}),
+	moveElement: (id, newParentId) => {
+		if (get().readOnly) return false;
+		let moved = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			const systems = ws.model.softwareSystems;
+			let oldSystemId;
+			let oldContainerId;
+			let ids;
+			let place;
+			const fromSystem = systems.find((sys) => sys.containers.some((c) => c.id === id));
+			if (fromSystem) {
+				const target = systems.find((sys) => sys.id === newParentId);
+				if (!target || target === fromSystem) return;
+				const container = fromSystem.containers.find((c) => c.id === id);
+				oldSystemId = fromSystem.id;
+				ids = [id, ...container.components.map((c) => c.id)];
+				place = () => {
+					fromSystem.containers = fromSystem.containers.filter((c) => c.id !== id);
+					target.containers.push(container);
+				};
+			} else {
+				const fromContainer = systems.flatMap((sys) => sys.containers).find((c) => c.components.some((comp) => comp.id === id));
+				if (!fromContainer) return;
+				const target = systems.flatMap((sys) => sys.containers).find((c) => c.id === newParentId);
+				if (!target || target === fromContainer) return;
+				const component = fromContainer.components.find((c) => c.id === id);
+				oldContainerId = fromContainer.id;
+				oldSystemId = owningSystemId(ws, id);
+				ids = [id];
+				place = () => {
+					fromContainer.components = fromContainer.components.filter((c) => c.id !== id);
+					target.components.push(component);
+				};
+			}
+			pushUndoSnapshot(s);
+			place();
+			invalidateElementIndex(ws);
+			const movedIds = new Set(ids);
+			for (const v of ws.views.containerViews) if (oldContainerId === void 0 && v.softwareSystemId === oldSystemId) removeFromView(ws, v, movedIds);
+			for (const v of ws.views.componentViews) if (oldContainerId !== void 0 && v.containerId === oldContainerId) removeFromView(ws, v, movedIds);
+			for (const g of ws.model.groups) g.elementIds = g.elementIds.filter((eid) => eid !== id);
+			dropInvalidDynamicSteps(ws, id, movedIds, oldSystemId, oldContainerId);
+			const element = oldContainerId === void 0 ? "container" : "component";
+			const scoped = (element === "container" ? ws.views.containerViews : ws.views.componentViews).filter((v) => (element === "container" ? v.softwareSystemId : v.containerId) === newParentId);
+			for (const v of scoped) addToScopedView(ws, v, id);
+			if (scoped.length === 0) {
+				const parentName = findElementHelper(ws, newParentId)?.name ?? newParentId;
+				appendScopedView(ws, element, newParentId, element === "container" ? `${parentName} — Containers` : `${parentName} — Components`, nanoid(8));
+			}
+			moved = true;
+		});
+		if (moved) {
+			get().revalidateScope();
+			announce("Element moved");
+		}
+		return moved;
+	},
+	deleteElement: (id) => {
+		if (get().readOnly) return;
+		get().deleteElements([id]);
+	},
+	deleteElements: (ids) => {
+		if (get().readOnly) return;
+		if (ids.length === 0) return;
+		set((s) => {
+			if (!s.workspace) return;
+			pushUndoSnapshot(s);
+			cascadeDeleteElements(s.workspace, ids);
+			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(s.workspace, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(s.workspace);
+			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(s.workspace, k));
+			s.selectedElementIds = [];
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+		});
+		get().revalidateScope();
+		announce(ids.length === 1 ? "Element deleted" : `${ids.length} elements deleted`);
+	},
+	duplicateElements: (ids) => {
+		if (get().readOnly) return [];
+		let createdIds = [];
+		set((s) => {
+			if (!s.workspace || !s.activeViewKey) return;
+			createdIds = duplicateElementsInTree(s.workspace, ids, s.activeViewKey, () => nanoid(8));
+			if (createdIds.length === 0) return;
+			pushUndoSnapshot(s);
+			s.selectedElementIds = createdIds;
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+		});
+		if (createdIds.length > 0) {
+			announce(createdIds.length === 1 ? "Element duplicated" : `${createdIds.length} elements duplicated`);
+			get().revalidateScope();
+		}
+		return createdIds;
+	}
+});
+//#endregion
+//#region src/store/slices/group-slice.ts
+var createGroupSlice = (set, get) => ({
+	addGroup: (name, elementIds = []) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		set((s) => {
+			if (!s.workspace) return;
+			pushUndoSnapshot(s);
+			const group = {
+				id,
+				name,
+				elementIds
+			};
+			s.workspace.model.groups.push(group);
+		});
+		return id;
+	},
+	updateGroup: (id, patch) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const group = s.workspace.model.groups.find((g) => g.id === id);
+		if (!group) return;
+		let changed = false;
+		if (patch.name !== void 0 && group.name !== patch.name) {
+			group.name = patch.name;
+			changed = true;
+		}
+		if (patch.elementIds !== void 0) {
+			group.elementIds = patch.elementIds;
+			changed = true;
+		}
+		if (!changed) return;
+		pushUndoSnapshot(s);
+	}),
+	deleteGroup: (id) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const deleted = s.workspace.model.groups.find((g) => g.id === id);
+		if (!deleted) return;
+		pushUndoSnapshot(s);
+		for (const group of s.workspace.model.groups) {
+			if (group.parentId !== id) continue;
+			if (deleted.parentId) group.parentId = deleted.parentId;
+			else delete group.parentId;
+		}
+		s.workspace.model.groups = s.workspace.model.groups.filter((g) => g.id !== id);
+		if (s.selectedGroupId === id) s.selectedGroupId = null;
+	})
+});
+//#endregion
+//#region src/store/slices/relationship-slice.ts
+/** Drop every step of `relId` from a dynamic view and recompute the view's
+*  derived element membership from the surviving steps. Dynamic membership
+*  exists only as a projection of the steps — leaving an element behind after
+*  its last step dies renders an orphan node until the next reload. */
+function dropDynamicSteps(ws, v, relId) {
+	const before = v.relationships.length;
+	v.relationships = v.relationships.filter((r) => r.id !== relId);
+	if (v.relationships.length === before) return;
+	const endpoints = /* @__PURE__ */ new Set();
+	for (const step of v.relationships) {
+		const stepRel = ws.model.relationships.find((r) => r.id === step.id);
+		endpoints.add(step.sourceId ?? stepRel?.sourceId ?? "");
+		endpoints.add(step.destinationId ?? stepRel?.destinationId ?? "");
+	}
+	v.elements = v.elements.filter((e) => endpoints.has(e.id));
+}
+var createRelationshipSlice = (set, get) => ({
+	addRelationship: (sourceId, destinationId, description, technology) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let created = false;
+		set((s) => {
+			if (!s.workspace) return;
+			if (sourceId === destinationId) return;
+			const ws = s.workspace;
+			if (!elementExists(ws, sourceId) || !elementExists(ws, destinationId)) return;
+			pushUndoSnapshot(s);
+			const rel = {
+				id,
+				sourceId,
+				destinationId,
+				description,
+				technology,
+				tags: ["Relationship"],
+				properties: {}
+			};
+			ws.model.relationships.push(rel);
+			created = true;
+			for (const v of ws.views.systemContextViews) {
+				if (!v.softwareSystemId) continue;
+				const scopeId = v.softwareSystemId;
+				const sourceIsScope = sourceId === scopeId;
+				if (sourceIsScope || destinationId === scopeId) {
+					const actorId = sourceIsScope ? destinationId : sourceId;
+					if (!v.elements.some((e) => e.id === actorId)) v.elements.push({ id: actorId });
+				}
+			}
+			for (const view of allViewsOf(ws)) {
+				if (view.type === "dynamic" || view.type === "deployment") continue;
+				const viewElIds = new Set(view.elements.map((e) => e.id));
+				if (viewElIds.has(sourceId) && viewElIds.has(destinationId)) {
+					if (!view.relationships.some((r) => r.id === id)) view.relationships.push({ id });
+				}
+			}
+			s.selectedRelationshipId = id;
+			s.selectedEdgeId = null;
+			s.selectedElementIds = [];
+			s.selectedGroupId = null;
+			if (!s.batchApplying && !s.aiPanelBusy) closeAiSurfaces(s);
+		});
+		return created ? id : "";
+	},
+	updateRelationship: (id, patch) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const rel = s.workspace.model.relationships.find((r) => r.id === id);
+		if (!rel) return;
+		let changed = false;
+		if ("description" in patch && rel.description !== patch.description) {
+			rel.description = patch.description;
+			changed = true;
+		}
+		if ("technology" in patch && rel.technology !== patch.technology) {
+			rel.technology = patch.technology;
+			changed = true;
+		}
+		if ("interactionStyle" in patch && rel.interactionStyle !== patch.interactionStyle) {
+			rel.interactionStyle = patch.interactionStyle;
+			changed = true;
+		}
+		if ("lineStyle" in patch && rel.lineStyle !== patch.lineStyle) {
+			rel.lineStyle = patch.lineStyle;
+			changed = true;
+		}
+		if ("url" in patch && rel.url !== patch.url) {
+			rel.url = patch.url;
+			changed = true;
+		}
+		if (patch.tags !== void 0) {
+			if (patch.tags.length !== rel.tags.length || patch.tags.some((t, i) => t !== rel.tags[i])) {
+				rel.tags = patch.tags;
+				changed = true;
+			}
+		}
+		if (patch.properties !== void 0) {
+			if (JSON.stringify(patch.properties) !== JSON.stringify(rel.properties)) {
+				rel.properties = patch.properties;
+				changed = true;
+			}
+		}
+		if ("documents" in patch) {
+			if (JSON.stringify(patch.documents) !== JSON.stringify(rel.documents)) {
+				rel.documents = patch.documents;
+				changed = true;
+			}
+		}
+		if (!changed) return;
+		pushUndoSnapshot(s);
+	}),
+	reconnectRelationship: (id, newSourceId, newTargetId) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		const rel = ws.model.relationships.find((r) => r.id === id);
+		if (!rel) return;
+		if (rel.sourceId === newSourceId && rel.destinationId === newTargetId) return;
+		if (newSourceId === newTargetId) return;
+		if (!elementExists(ws, newSourceId) || !elementExists(ws, newTargetId)) return;
+		pushUndoSnapshot(s);
+		rel.sourceId = newSourceId;
+		rel.destinationId = newTargetId;
+		for (const v of ws.views.systemContextViews) {
+			if (!v.softwareSystemId) continue;
+			const scopeId = v.softwareSystemId;
+			const sourceIsScope = newSourceId === scopeId;
+			if (sourceIsScope || newTargetId === scopeId) {
+				const actorId = sourceIsScope ? newTargetId : newSourceId;
+				if (!v.elements.some((e) => e.id === actorId)) v.elements.push({ id: actorId });
+			}
+		}
+		forEachView(ws, (v) => {
+			if (v.type === "dynamic") {
+				dropDynamicSteps(ws, v, id);
+				return;
+			}
+			const elIds = new Set(v.elements.map((e) => e.id));
+			const hasRel = v.relationships.some((r) => r.id === id);
+			const bothPresent = elIds.has(newSourceId) && elIds.has(newTargetId);
+			if (hasRel && !bothPresent) v.relationships = v.relationships.filter((r) => r.id !== id);
+			else if (!hasRel && bothPresent) v.relationships.push({ id });
+		});
+	}),
+	deleteRelationship: (id) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		if (!ws.model.relationships.some((r) => r.id === id)) return;
+		pushUndoSnapshot(s);
+		ws.model.relationships = ws.model.relationships.filter((r) => r.id !== id);
+		forEachView(ws, (v) => {
+			if (v.type === "dynamic") {
+				dropDynamicSteps(ws, v, id);
+				return;
+			}
+			v.relationships = v.relationships.filter((r) => r.id !== id);
+		});
+		if (s.selectedRelationshipId === id) s.selectedRelationshipId = null;
+	})
+});
+//#endregion
+//#region src/lib/dynamicSteps.ts
+/** Elements a dynamic view's steps may connect, mirroring what the real
+*  Structurizr parser accepts (verified against CLI v2025.11.09):
+*  unscoped — people and software systems only; system-scoped — plus
+*  containers; container-scoped — plus the scoped container's components. */
+function eligibleStepElements(ws, view) {
+	const out = [...ws.model.people, ...ws.model.softwareSystems];
+	if (view.softwareSystemId || view.containerId) for (const system of ws.model.softwareSystems) out.push(...system.containers);
+	if (view.containerId) {
+		const scoped = ws.model.softwareSystems.flatMap((s) => s.containers).find((c) => c.id === view.containerId);
+		out.push(...scoped?.components ?? []);
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** True for a dynamic view the user chose to draw as a sequence diagram. */
+function isSequenceView(view) {
+	return view?.type === "dynamic" && view.renderAs === "sequence";
+}
+//#endregion
+//#region src/store/slices/view-slice.ts
+/** Drop the saved positions a full re-layout is meant to discard, leaving
+*  locked elements exactly where the user put them. Exported so tests can
+*  exercise the real implementation instead of a hand-copied stand-in. */
+function clearUnlockedPositions(view) {
+	for (const el of view.elements) {
+		if (el.locked) continue;
+		el.x = void 0;
+		el.y = void 0;
+		el.pinned = void 0;
+	}
+	view.edgeRoutes = void 0;
+}
+var createViewSlice = (set, get) => ({
+	layoutVersion: 0,
+	addView: (type, scopeId, title, options) => {
+		if (get().readOnly) return "";
+		const key = nanoid(8);
+		set((s) => {
+			if (!s.workspace) return;
+			pushUndoSnapshot(s);
+			appendScopedView(s.workspace, type, scopeId, title ?? `New ${type} view`, key, options);
+			s.activeViewKey = key;
+			s.selectedElementIds = [];
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+		});
+		return key;
+	},
+	deleteView: (key) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		let found = false;
+		for (const arrKey of VIEW_ARRAY_KEYS) {
+			const idx = (ws.views[arrKey] ?? []).findIndex((v) => v.key === key);
+			if (idx !== -1) {
+				pushUndoSnapshot(s);
+				ws.views[arrKey].splice(idx, 1);
+				found = true;
+				break;
+			}
+		}
+		if (!found) return;
+		if (s.activeViewKey === key) {
+			s.activeViewKey = getFirstViewKey(ws);
+			s.selectedElementIds = [];
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+		}
+		s.viewHistory = s.viewHistory.filter((k) => k !== key);
+	}),
+	renameView: (key, title) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		for (const arrKey of VIEW_ARRAY_KEYS) {
+			const v = (ws.views[arrKey] ?? []).find((v) => v.key === key);
+			if (v) {
+				if (v.title === title) return;
+				pushUndoSnapshot(s);
+				v.title = title;
+				return;
+			}
+		}
+	}),
+	duplicateView: (key) => {
+		if (get().readOnly) return "";
+		const newKey = nanoid(8);
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			for (const arrKey of VIEW_ARRAY_KEYS) {
+				const src = (ws.views[arrKey] ?? []).find((v) => v.key === key);
+				if (!src) continue;
+				pushUndoSnapshot(s);
+				const detached = current(src);
+				const copy = {
+					...structuredClone(detached),
+					key: newKey,
+					title: `${src.title ?? "View"} copy`
+				};
+				ws.views[arrKey].push(copy);
+				s.activeViewKey = newKey;
+				s.selectedElementIds = [];
+				s.selectedRelationshipId = null;
+				s.selectedGroupId = null;
+				return;
+			}
+		});
+		return newKey;
+	},
+	updateNodePosition: (nodeId, x, y) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace || !s.activeViewKey) return;
+		for (const key of VIEW_ARRAY_KEYS) {
+			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
+			if (!view) continue;
+			if (isSequenceView(view)) return;
+			if (view.locked) return;
+			const el = view.elements.find((e) => e.id === nodeId);
+			if (!el) return;
+			if (el.locked) return;
+			el.x = x;
+			el.y = y;
+			el.pinned = true;
+			return;
+		}
+	}),
+	updateNodePositions: (updates) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace || !s.activeViewKey) return;
+		const updateMap = new Map(updates.map((u) => [u.id, u]));
+		for (const key of VIEW_ARRAY_KEYS) {
+			const view = (s.workspace.views[key] ?? []).find((v) => v.key === s.activeViewKey);
+			if (!view) continue;
+			if (isSequenceView(view)) return;
+			if (view.locked) return;
+			for (const el of view.elements) {
+				if (el.locked) continue;
+				const u = updateMap.get(el.id);
+				if (!u) continue;
+				el.x = u.x;
+				el.y = u.y;
+				el.pinned = true;
+			}
+			return;
+		}
+	}),
+	syncAutoLayoutPositions: (viewKey, updates) => set((s) => {
+		if (!s.workspace || updates.size === 0) return;
+		for (const key of VIEW_ARRAY_KEYS) {
+			const view = (s.workspace.views[key] ?? []).find((v) => v.key === viewKey);
+			if (!view) continue;
+			for (const el of view.elements) {
+				if (el.x !== void 0 && el.y !== void 0) continue;
+				const u = updates.get(el.id);
+				if (!u) continue;
+				el.x = u.x;
+				el.y = u.y;
+			}
+			return;
+		}
+	}),
+	removeElementsFromView: (viewKey, ids) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		if (ids.length === 0) return;
+		const ws = s.workspace;
+		const view = findViewHelper(ws, viewKey);
+		if (!view) return;
+		const focalId = getFocalScopeId(view);
+		const removable = new Set(ids.filter((id) => id !== focalId));
+		if (removable.size === 0) return;
+		pushUndoSnapshot(s);
+		view.elements = view.elements.filter((e) => !removable.has(e.id));
+		view.relationships = view.relationships.filter((r) => {
+			const rel = ws.model.relationships.find((mr) => mr.id === r.id);
+			if (!rel) return false;
+			return !removable.has(rel.sourceId) && !removable.has(rel.destinationId);
+		});
+	}),
+	toggleElementInView: (viewKey, elementId) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		const view = findViewHelper(ws, viewKey);
+		if (!view) return;
+		const idx = view.elements.findIndex((e) => e.id === elementId);
+		pushUndoSnapshot(s);
+		if (idx >= 0) {
+			view.elements.splice(idx, 1);
+			view.relationships = view.relationships.filter((r) => {
+				const rel = ws.model.relationships.find((mr) => mr.id === r.id);
+				if (!rel) return false;
+				return rel.sourceId !== elementId && rel.destinationId !== elementId;
+			});
+		} else {
+			const existingElementIds = new Set(view.elements.map((e) => e.id));
+			view.elements.push({ id: elementId });
+			const existingRelIds = new Set(view.relationships.map((r) => r.id));
+			for (const rel of ws.model.relationships) {
+				if (existingRelIds.has(rel.id)) continue;
+				if (rel.sourceId === elementId && existingElementIds.has(rel.destinationId) || rel.destinationId === elementId && existingElementIds.has(rel.sourceId)) {
+					view.relationships.push({ id: rel.id });
+					existingRelIds.add(rel.id);
+				}
+			}
+		}
+	}),
+	setLayoutDirection: (viewKey, direction) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		if (view.locked || isSequenceView(view)) return;
+		pushUndoSnapshot(s);
+		view.autoLayout = {
+			...view.autoLayout,
+			direction
+		};
+		clearUnlockedPositions(view);
+		s.layoutVersion += 1;
+	}),
+	resetAndRelayout: (viewKey, direction) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		if (view.locked || isSequenceView(view)) return;
+		pushUndoSnapshot(s);
+		clearUnlockedPositions(view);
+		if (direction) view.autoLayout = {
+			...view.autoLayout,
+			direction
+		};
+		s.layoutVersion += 1;
+	}),
+	setElementsLocked: (viewKey, ids, locked) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace || ids.length === 0) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		const targets = new Set(ids);
+		const changed = view.elements.filter((el) => targets.has(el.id) && (el.locked ?? false) !== locked);
+		if (changed.length === 0) return;
+		pushUndoSnapshot(s);
+		for (const el of changed) {
+			el.locked = locked || void 0;
+			if (el.x !== void 0 && el.y !== void 0) el.pinned = true;
+		}
+	}),
+	setViewLocked: (viewKey, locked) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		if ((view.locked ?? false) === locked) return;
+		pushUndoSnapshot(s);
+		view.locked = locked || void 0;
+	}),
+	setEdgeRoute: (viewKey, edgeId, stepPosition) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		if (!isSafeRouteKey(edgeId)) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		if (view.locked) return;
+		const next = stepPosition === void 0 || !Number.isFinite(stepPosition) ? void 0 : clampStepPosition(stepPosition);
+		const normalized = next === .5 ? void 0 : next;
+		if (view.edgeRoutes?.[edgeId]?.stepPosition === normalized) return;
+		pushUndoSnapshot(s);
+		if (normalized === void 0) {
+			if (view.edgeRoutes) {
+				delete view.edgeRoutes[edgeId];
+				if (Object.keys(view.edgeRoutes).length === 0) view.edgeRoutes = void 0;
+			}
+			return;
+		}
+		view.edgeRoutes ??= {};
+		view.edgeRoutes[edgeId] = { stepPosition: normalized };
+	}),
+	setViewRenderAs: (viewKey, renderAs) => set((s) => {
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		if ((view.renderAs ?? "diagram") === renderAs) return;
+		if (!s.readOnly) pushUndoSnapshot(s);
+		view.renderAs = renderAs === "diagram" ? void 0 : renderAs;
+	}),
+	setSequenceOrder: (viewKey, elementIds) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic" || view.locked) return;
+		const prev = view.sequenceOrder;
+		if (prev && prev.length === elementIds.length && prev.every((id, i) => id === elementIds[i])) return;
+		pushUndoSnapshot(s);
+		view.sequenceOrder = [...elementIds];
+	}),
+	unlockAllInView: (viewKey) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view) return;
+		const locked = view.elements.filter((el) => el.locked);
+		if (locked.length === 0) return;
+		pushUndoSnapshot(s);
+		for (const el of locked) {
+			el.locked = void 0;
+			if (el.x !== void 0 && el.y !== void 0) el.pinned = true;
+		}
+	})
+});
+//#endregion
+//#region src/store/builtin-tags.ts
+/** Tags that always exist and whose styles cannot be removed.
+*  'Relationship' is the built-in tag for all relationships and is
+*  included here so removeTagGlobal can't strip it from the model. */
+var BUILTIN_TAGS = /* @__PURE__ */ new Set([
+	"Element",
+	"Person",
+	"Software System",
+	"Container",
+	"Component",
+	"Relationship",
+	"Database"
+]);
+[...BUILTIN_TAGS];
+//#endregion
+//#region src/store/slices/tag-style-slice.ts
+var createTagStyleSlice = (set) => ({
+	updateElementStyle: (style) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const styles = s.workspace.views.configuration.styles.elements;
+		const idx = styles.findIndex((es) => es.tag === style.tag);
+		if (idx >= 0) {
+			const existing = styles[idx];
+			if (!Object.keys(style).some((k) => k !== "tag" && style[k] !== existing[k])) return;
+			pushUndoSnapshot(s);
+			styles[idx] = {
+				...existing,
+				...style
+			};
+		} else {
+			pushUndoSnapshot(s);
+			styles.push(style);
+		}
+	}),
+	removeElementStyle: (tag) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const styles = s.workspace.views.configuration.styles.elements;
+		if (!styles.some((es) => es.tag === tag)) return;
+		pushUndoSnapshot(s);
+		s.workspace.views.configuration.styles.elements = styles.filter((es) => es.tag !== tag);
+	}),
+	renameTag: (oldTag, newTag) => set((s) => {
+		if (s.readOnly) return;
+		if (!newTag.trim() || oldTag === newTag) return;
+		if (BUILTIN_TAGS.has(oldTag)) return;
+		if (BUILTIN_TAGS.has(newTag.trim())) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		let exists = ws.views.configuration.styles.elements.some((es) => es.tag === oldTag) || ws.views.configuration.styles.relationships.some((rs) => rs.tag === oldTag) || ws.model.relationships.some((r) => r.tags.includes(oldTag));
+		if (!exists) forEachElementHelper(ws, (el) => {
+			if (el.tags.includes(oldTag)) {
+				exists = true;
+				return true;
+			}
+		});
+		if (!exists) return;
+		pushUndoSnapshot(s);
+		forEachElementHelper(ws, (el) => {
+			el.tags = el.tags.map((t) => t === oldTag ? newTag : t);
+		});
+		for (const rel of ws.model.relationships) rel.tags = rel.tags.map((t) => t === oldTag ? newTag : t);
+		const elStyle = ws.views.configuration.styles.elements.find((es) => es.tag === oldTag);
+		if (elStyle) elStyle.tag = newTag;
+		const relStyle = ws.views.configuration.styles.relationships.find((rs) => rs.tag === oldTag);
+		if (relStyle) relStyle.tag = newTag;
+		s.activeTagFilter = s.activeTagFilter.map((t) => t === oldTag ? newTag : t);
+	}),
+	removeTagGlobal: (tag) => set((s) => {
+		if (s.readOnly) return;
+		if (BUILTIN_TAGS.has(tag)) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		let exists = ws.views.configuration.styles.elements.some((es) => es.tag === tag) || ws.views.configuration.styles.relationships.some((rs) => rs.tag === tag) || ws.model.relationships.some((r) => r.tags.includes(tag));
+		if (!exists) forEachElementHelper(ws, (el) => {
+			if (el.tags.includes(tag)) {
+				exists = true;
+				return true;
+			}
+		});
+		if (!exists) return;
+		pushUndoSnapshot(s);
+		forEachElementHelper(ws, (el) => {
+			el.tags = el.tags.filter((t) => t !== tag);
+		});
+		for (const rel of ws.model.relationships) rel.tags = rel.tags.filter((t) => t !== tag);
+		ws.views.configuration.styles.elements = ws.views.configuration.styles.elements.filter((es) => es.tag !== tag);
+		ws.views.configuration.styles.relationships = ws.views.configuration.styles.relationships.filter((rs) => rs.tag !== tag);
+		s.activeTagFilter = s.activeTagFilter.filter((t) => t !== tag);
+	})
+});
+//#endregion
+//#region src/lib/scopeValidation.ts
+function validateScope(workspace) {
+	const violations = [];
+	const { scope, model } = workspace;
+	const systems = model.softwareSystems ?? [];
+	const allContainers = systems.flatMap((s) => s.containers ?? []);
+	if (scope && scope !== "none") {
+		if (scope === "landscape") {
+			if (allContainers.length > 0) violations.push({
+				type: "error",
+				message: `Landscape-scoped workspaces must not define containers. Found ${allContainers.length} container(s).`
+			});
+		}
+		if (scope === "softwaresystem") {
+			const systemsWithContainers = systems.filter((s) => (s.containers ?? []).length > 0);
+			if (systemsWithContainers.length > 1) violations.push({
+				type: "error",
+				message: `System Context views can show multiple software systems, but a software-system scoped workspace can define container/component internals for only one of them. Found internals for ${systemsWithContainers.length}: ${systemsWithContainers.map((s) => s.name).join(", ")}. Split those internals into separate workspaces, or use an unscoped workspace.`
+			});
+		}
+	}
+	const allElementIds = /* @__PURE__ */ new Set();
+	for (const p of model.people ?? []) allElementIds.add(p.id);
+	for (const s of systems) {
+		allElementIds.add(s.id);
+		for (const c of s.containers ?? []) {
+			allElementIds.add(c.id);
+			for (const cmp of c.components ?? []) allElementIds.add(cmp.id);
+		}
+	}
+	for (const rel of model.relationships ?? []) {
+		if (!allElementIds.has(rel.sourceId)) violations.push({
+			type: "error",
+			message: `Relationship source element is missing.`,
+			relationshipId: rel.id
+		});
+		if (!allElementIds.has(rel.destinationId)) violations.push({
+			type: "error",
+			message: `Relationship destination element is missing.`,
+			relationshipId: rel.id
+		});
+	}
+	if (scope === "landscape") for (const s of systems) for (const c of s.containers ?? []) violations.push({
+		type: "error",
+		message: `Container "${c.name}" can't exist in a landscape-scoped workspace.`,
+		elementId: c.id
+	});
+	return violations;
+}
+//#endregion
+//#region src/store/slices/undo-slice.ts
+var createUndoSlice = (set, get) => ({
+	undoStack: [],
+	redoStack: [],
+	lastSavedUndoLength: 0,
+	setLastSavedUndoLength: (n) => set({ lastSavedUndoLength: n }),
+	undo: () => {
+		if (get().readOnly) return;
+		set((s) => {
+			if (s.undoStack.length === 0 || !s.workspace) return;
+			const currentWs = undoSnapshot(s);
+			const previous = s.undoStack.pop();
+			s.redoStack.push(currentWs);
+			s.workspace = previous;
+			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(previous, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(previous);
+			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(previous, k));
+			s.selectedElementIds = [];
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+			s.scopeViolations = validateScope(previous);
+		});
+		announce("Undone");
+	},
+	redo: () => {
+		if (get().readOnly) return;
+		set((s) => {
+			if (s.redoStack.length === 0 || !s.workspace) return;
+			const currentWs = undoSnapshot(s);
+			const next = s.redoStack.pop();
+			s.undoStack.push(currentWs);
+			s.workspace = next;
+			s.activeViewKey = (s.activeViewKey ? !!findViewHelper(next, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(next);
+			s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(next, k));
+			s.selectedElementIds = [];
+			s.selectedRelationshipId = null;
+			s.selectedGroupId = null;
+			s.scopeViolations = validateScope(next);
+		});
+		announce("Redone");
+	},
+	canUndo: () => get().undoStack.length > 0,
+	canRedo: () => get().redoStack.length > 0,
+	resetWorkspaceTo: (ws) => set((s) => {
+		if (s.readOnly) return;
+		normalizeWorkspaceShape(ws);
+		s.workspace = ws;
+		s.activeViewKey = (s.activeViewKey ? !!findViewHelper(ws, s.activeViewKey) : false) ? s.activeViewKey : getFirstViewKey(ws);
+		s.viewHistory = s.viewHistory.filter((k) => !!findViewHelper(ws, k));
+		clearSelectionDraft(s);
+		s.scopeViolations = validateScope(ws);
+	})
+});
+//#endregion
+//#region src/store/slices/lifecycle-slice.ts
+var createLifecycleSlice = (set, get) => ({
+	workspace: null,
+	scopeViolations: [],
+	activeWorkspaceFilename: null,
+	readOnly: false,
+	setActiveWorkspaceFilename: (name) => set({ activeWorkspaceFilename: name }),
+	setReadOnly: (v) => set({
+		readOnly: v,
+		viewMode: v
+	}),
+	revalidateScope: () => set((s) => {
+		s.scopeViolations = s.workspace ? validateScope(s.workspace) : [];
+	}),
+	loadWorkspace: (workspace) => {
+		normalizeWorkspaceShape(workspace);
+		set({
+			workspace,
+			activeViewKey: getFirstViewKey(workspace),
+			viewHistory: [],
+			selectedElementIds: [],
+			selectedRelationshipId: null,
+			selectedGroupId: null,
+			focusElementId: null,
+			focusRelationshipId: null,
+			aiPanelOpen: false,
+			aiSettingsOpen: false,
+			aiPanelFeature: null,
+			pendingDelete: null,
+			pendingZoomConfirm: null,
+			createViewDefaults: null,
+			undoStack: [],
+			redoStack: [],
+			lastSavedUndoLength: 0,
+			activeTagFilter: [],
+			activeStatusFilter: [],
+			activeTechFilter: [],
+			activeTeamFilter: [],
+			lastClearedHighlightFilters: null,
+			scopeViolations: validateScope(workspace)
+		});
+	},
+	closeWorkspace: () => {
+		if (get().readOnly) return;
+		set({
+			workspace: null,
+			activeWorkspaceFilename: null,
+			activeViewKey: null,
+			viewHistory: [],
+			selectedElementIds: [],
+			selectedRelationshipId: null,
+			selectedGroupId: null,
+			focusElementId: null,
+			focusRelationshipId: null,
+			aiPanelOpen: false,
+			aiSettingsOpen: false,
+			aiPanelFeature: null,
+			pendingDelete: null,
+			pendingZoomConfirm: null,
+			createViewDefaults: null,
+			undoStack: [],
+			redoStack: [],
+			lastClearedHighlightFilters: null,
+			scopeViolations: []
+		});
+	},
+	updateWorkspaceMeta: (patch) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		if (!(patch.name !== void 0 && ws.name !== patch.name || patch.description !== void 0 && ws.description !== patch.description)) return;
+		pushUndoSnapshot(s);
+		if (patch.name !== void 0) ws.name = patch.name;
+		if (patch.description !== void 0) ws.description = patch.description;
+	})
+});
+//#endregion
+//#region src/store/slices/dynamic-step-slice.ts
+var createDynamicStepSlice = (set) => ({
+	addDynamicStep: (viewKey, sourceId, destinationId, description) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const ws = s.workspace;
+		const view = findViewHelper(ws, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		if (sourceId === destinationId) return;
+		if (!elementExists(ws, sourceId) || !elementExists(ws, destinationId)) return;
+		pushUndoSnapshot(s);
+		let rel = ws.model.relationships.find((r) => r.sourceId === sourceId && r.destinationId === destinationId);
+		let response = false;
+		if (!rel) {
+			const reverse = ws.model.relationships.find((r) => r.sourceId === destinationId && r.destinationId === sourceId);
+			if (reverse) {
+				rel = reverse;
+				response = true;
+			}
+		}
+		if (!rel) {
+			const created = {
+				id: nanoid(8),
+				sourceId,
+				destinationId,
+				description,
+				tags: ["Relationship"],
+				properties: {}
+			};
+			ws.model.relationships.push(created);
+			rel = created;
+			for (const v of allViewsOf(ws)) {
+				if (v.type === "dynamic" || v.type === "deployment") continue;
+				const ids = new Set(v.elements.map((e) => e.id));
+				if (ids.has(sourceId) && ids.has(destinationId) && !v.relationships.some((r) => r.id === rel.id)) v.relationships.push({ id: rel.id });
+			}
+		}
+		view.relationships.push({
+			id: rel.id,
+			sourceId,
+			destinationId,
+			response: response ? true : void 0,
+			order: String(view.relationships.length + 1),
+			description: description && description !== rel.description ? description : void 0
+		});
+		for (const id of [sourceId, destinationId]) if (!view.elements.some((e) => e.id === id)) view.elements.push({ id });
+		normalizeDynamicView(ws, view);
+		s.layoutVersion += 1;
+	}),
+	updateDynamicStepDescription: (viewKey, stepIndex, description) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		const step = view.relationships[stepIndex];
+		if (!step) return;
+		const rel = s.workspace.model.relationships.find((r) => r.id === step.id);
+		const trimmed = description.trim();
+		const next = trimmed && trimmed !== rel?.description ? trimmed : void 0;
+		if (step.description === next) return;
+		pushUndoSnapshot(s);
+		step.description = next;
+	}),
+	moveDynamicStep: (viewKey, stepIndex, direction) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		const target = direction === "up" ? stepIndex - 1 : stepIndex + 1;
+		if (stepIndex < 0 || stepIndex >= view.relationships.length) return;
+		if (target < 0 || target >= view.relationships.length) return;
+		pushUndoSnapshot(s);
+		const steps = view.relationships;
+		[steps[stepIndex], steps[target]] = [steps[target], steps[stepIndex]];
+		remapStepRoutes(view, (i) => i === stepIndex ? target : i === target ? stepIndex : i);
+		normalizeDynamicView(s.workspace, view);
+	}),
+	deleteDynamicStep: (viewKey, stepIndex) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const view = findViewHelper(s.workspace, viewKey);
+		if (!view || view.type !== "dynamic") return;
+		if (stepIndex < 0 || stepIndex >= view.relationships.length) return;
+		pushUndoSnapshot(s);
+		view.relationships.splice(stepIndex, 1);
+		remapStepRoutes(view, (i) => i === stepIndex ? void 0 : i > stepIndex ? i - 1 : i);
+		normalizeDynamicView(s.workspace, view);
+		s.layoutVersion += 1;
+	})
+});
+//#endregion
+//#region src/store/slices/deployment-slice.ts
+function envByName(ws, environment) {
+	return (ws.model.deploymentEnvironments ?? []).find((e) => e.name === environment);
+}
+function nodeById(env, id) {
+	let found;
+	walkDeploymentNodes(env, (node) => {
+		if (node.id === id) found = node;
+	});
+	return found;
+}
+/** Recompute every deployment view of `environment` from the canonical
+*  membership rules (the same expansion `include *` parses to), keeping the
+*  positions of elements that survive. */
+function refreshDeploymentViews(ws, environment) {
+	for (const v of ws.views.deploymentViews ?? []) {
+		if (v.environment !== environment) continue;
+		const existing = new Map(v.elements.map((e) => [e.id, e]));
+		v.elements = expandDeploymentElements(ws.model, v.environment, v.softwareSystemId).map((e) => existing.get(e.id) ?? e);
+	}
+}
+var createDeploymentSlice = (set, get) => ({
+	addDeploymentEnvironment: (name) => {
+		if (get().readOnly) return false;
+		const trimmed = name.trim();
+		if (!trimmed) return false;
+		let ok = false;
+		set((s) => {
+			if (!s.workspace) return;
+			if (envByName(s.workspace, trimmed)) {
+				ok = true;
+				return;
+			}
+			pushUndoSnapshot(s);
+			s.workspace.model.deploymentEnvironments ??= [];
+			s.workspace.model.deploymentEnvironments.push({
+				id: nanoid(8),
+				name: trimmed,
+				deploymentNodes: []
+			});
+			ok = true;
+		});
+		return ok;
+	},
+	addDeploymentNode: (environment, parentNodeId) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let created = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const env = envByName(s.workspace, environment);
+			if (!env) return;
+			const parent = parentNodeId ? nodeById(env, parentNodeId) : void 0;
+			if (parentNodeId && !parent) return;
+			pushUndoSnapshot(s);
+			const node = {
+				id,
+				type: "deploymentNode",
+				name: "New Deployment Node",
+				tags: ["Element", "Deployment Node"],
+				properties: {},
+				children: [],
+				infrastructureNodes: [],
+				containerInstances: [],
+				softwareSystemInstances: []
+			};
+			(parent ? parent.children : env.deploymentNodes).push(node);
+			refreshDeploymentViews(s.workspace, environment);
+			s.layoutVersion += 1;
+			created = true;
+		});
+		return created ? id : "";
+	},
+	addInfrastructureNode: (environment, hostNodeId) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let created = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const env = envByName(s.workspace, environment);
+			const host = env ? nodeById(env, hostNodeId) : void 0;
+			if (!host) return;
+			pushUndoSnapshot(s);
+			host.infrastructureNodes.push({
+				id,
+				type: "infrastructureNode",
+				name: "New Infrastructure Node",
+				tags: ["Element", "Infrastructure Node"],
+				properties: {}
+			});
+			refreshDeploymentViews(s.workspace, environment);
+			s.layoutVersion += 1;
+			created = true;
+		});
+		return created ? id : "";
+	},
+	addContainerInstance: (environment, hostNodeId, containerId) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let created = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			const env = envByName(ws, environment);
+			const host = env ? nodeById(env, hostNodeId) : void 0;
+			const containerExists = ws.model.softwareSystems.some((sys) => sys.containers.some((c) => c.id === containerId));
+			if (!host || !containerExists) return;
+			pushUndoSnapshot(s);
+			host.containerInstances.push({
+				id,
+				type: "containerInstance",
+				containerId,
+				tags: ["Container Instance"],
+				properties: {}
+			});
+			refreshDeploymentViews(ws, environment);
+			s.layoutVersion += 1;
+			created = true;
+		});
+		return created ? id : "";
+	},
+	addSoftwareSystemInstance: (environment, hostNodeId, softwareSystemId) => {
+		if (get().readOnly) return "";
+		const id = nanoid(8);
+		let created = false;
+		set((s) => {
+			if (!s.workspace) return;
+			const ws = s.workspace;
+			const env = envByName(ws, environment);
+			const host = env ? nodeById(env, hostNodeId) : void 0;
+			if (!host || !ws.model.softwareSystems.some((sys) => sys.id === softwareSystemId)) return;
+			pushUndoSnapshot(s);
+			host.softwareSystemInstances.push({
+				id,
+				type: "softwareSystemInstance",
+				softwareSystemId,
+				tags: ["Software System Instance"],
+				properties: {}
+			});
+			refreshDeploymentViews(ws, environment);
+			s.layoutVersion += 1;
+			created = true;
+		});
+		return created ? id : "";
+	},
+	updateDeploymentElement: (environment, id, patch) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const env = envByName(s.workspace, environment);
+		if (!env) return;
+		let target;
+		walkDeploymentNodes(env, (node) => {
+			if (node.id === id) target = node;
+			for (const infra of node.infrastructureNodes) if (infra.id === id) target = infra;
+		});
+		if (!target) return;
+		let changed = false;
+		const name = patch.name?.trim();
+		if (name && name !== target.name) changed = true;
+		if ("technology" in patch && patch.technology !== target.technology) changed = true;
+		if ("description" in patch && patch.description !== target.description) changed = true;
+		if ("documents" in patch && patch.documents !== target.documents) changed = true;
+		if (!changed) return;
+		pushUndoSnapshot(s);
+		if (name) target.name = name;
+		if ("technology" in patch) target.technology = patch.technology || void 0;
+		if ("description" in patch) target.description = patch.description || void 0;
+		if ("documents" in patch) target.documents = patch.documents?.length ? patch.documents : void 0;
+	}),
+	renameDeploymentElement: (environment, id, name) => set((s) => {
+		if (s.readOnly) return;
+		if (!s.workspace) return;
+		const env = envByName(s.workspace, environment);
+		if (!env) return;
+		const trimmed = name.trim();
+		if (!trimmed) return;
+		let target;
+		walkDeploymentNodes(env, (node) => {
+			if (node.id === id) target = node;
+			for (const infra of node.infrastructureNodes) if (infra.id === id) target = infra;
+		});
+		if (!target || target.name === trimmed) return;
+		pushUndoSnapshot(s);
+		target.name = trimmed;
+	})
+});
+//#endregion
+//#region src/store/workspace.ts
+/**
+* Workspace store — composed of per-domain slices in ./slices/. Each slice
+* is a self-contained {state + actions} module that operates on the shared
+* WorkspaceState; cross-slice action calls go through get() / set().
+*
+* State shape: see workspace-types.ts.
+* Undo helpers (used by every workspace-mutating slice): see internals.ts.
+*/
+var useWorkspaceStore = create()(immer((...a) => ({
+	...createFilterSlice(...a),
+	...createUiSlice(...a),
+	...createSelectionSlice(...a),
+	...createNavigationSlice(...a),
+	...createLifecycleSlice(...a),
+	...createElementSlice(...a),
+	...createGroupSlice(...a),
+	...createRelationshipSlice(...a),
+	...createViewSlice(...a),
+	...createDynamicStepSlice(...a),
+	...createDeploymentSlice(...a),
+	...createTagStyleSlice(...a),
+	...createUndoSlice(...a)
+})));
 //#endregion
 //#region src/cli/diff.ts
 /** Unified diff of two texts, 3 lines of context. Line-based LCS after
@@ -8127,11 +8573,12 @@ function openSession(file, opts) {
 	const renames = /* @__PURE__ */ new Map();
 	const removed = /* @__PURE__ */ new Set();
 	const settledViewKeys = new Set(allViewsOf(workspace).map((v) => v.key));
-	/** Renames session-created views with a non-explicit key to readable ones.
-	*  Nothing in the workspace refers to a view by key (the sidecar is built from
-	*  the views at save time), so changing `view.key` is the whole rename. */
+	const renamed = {};
+	/** Renames session-created views with a non-explicit key to readable ones,
+	*  recording each rename in `renamed`. Nothing in the workspace refers to a
+	*  view by key (the sidecar is built from the views at save time), so
+	*  changing `view.key` is the whole rename. */
 	function renameAutoViews() {
-		const renamed = {};
 		if (allViewsOf(useWorkspaceStore.getState().workspace).filter((v) => !settledViewKeys.has(v.key)).length === 0) return renamed;
 		const next = structuredClone(useWorkspaceStore.getState().workspace);
 		for (const view of allViewsOf(next).filter((v) => !settledViewKeys.has(v.key))) {
@@ -8161,8 +8608,11 @@ function openSession(file, opts) {
 		markExplicitViewKey(key) {
 			settledViewKeys.add(key);
 		},
+		settleViewKeys() {
+			renameAutoViews();
+		},
 		save({ dryRun }) {
-			const renamedViews = renameAutoViews();
+			const renamedViews = { ...renameAutoViews() };
 			const ws = this.workspace();
 			const nextDsl = serializeDSL(ws);
 			assertSerializedKeepsContent(ws, nextDsl);
@@ -8305,8 +8755,7 @@ function resolveNode(ws, ref, envName) {
 }
 /** Gives a freshly created element a readable identifier. The store holds
 *  frozen state, so the rename runs inside an immer draft. */
-function assignIdentifier(session, oldId, args, name) {
-	const explicit = flag(args, "id");
+function assignIdentifier(session, oldId, explicit, name) {
 	if (explicit !== void 0) requireFreeId(session.workspace(), explicit, oldId);
 	const taken = takenIds(session.workspace());
 	taken.delete(oldId);
@@ -8335,69 +8784,113 @@ function finish$4(session, args, command, elements, data) {
 		warnings: []
 	};
 }
-function envAdd(session, args) {
-	const name = args.positionals[2] ?? flag(args, "name");
-	if (!name) throw new CliFailure("USAGE", "deploy env add needs an environment name");
+/** Adds a deployment environment and returns its name. Shared by `deploy env add` and `apply`. */
+function addEnvironment(session, name) {
 	if (!session.actions().addDeploymentEnvironment(name)) throw new CliFailure("VALIDATION", `Could not add environment '${name}'.`);
-	return finish$4(session, args, "deploy", [], { environment: name.trim() });
+	return name.trim();
 }
-function nodeAdd(session, args) {
+/** Adds a deployment node and returns its id. Shared by `deploy node add` and `apply`. */
+function addNode(session, input) {
 	const ws = session.workspace();
-	const env = requireEnv(ws, required$1(args, "env"));
-	const name = required$1(args, "name");
-	const parentRef = flag(args, "parent");
-	const parent = parentRef === void 0 ? void 0 : resolveNode(ws, parentRef, env.name).node;
-	const instances = flag(args, "instances");
+	const env = requireEnv(ws, input.environment);
+	const parent = input.parent === void 0 ? void 0 : resolveNode(ws, input.parent, env.name).node;
 	const rawId = session.actions().addDeploymentNode(env.name, parent?.id ?? null);
-	if (!rawId) throw new CliFailure("VALIDATION", `Could not add node '${name}' to '${env.name}'.`);
+	if (!rawId) throw new CliFailure("VALIDATION", `Could not add node '${input.name}' to '${env.name}'.`);
 	session.actions().updateDeploymentElement(env.name, rawId, {
-		name,
-		technology: flag(args, "technology")
+		name: input.name,
+		technology: input.technology
 	});
-	if (instances !== void 0) useWorkspaceStore.setState((s) => {
-		const draftEnv = environments(s.workspace).find((e) => e.name === env.name);
-		nodesOf(draftEnv).find((n) => n.id === rawId).instances = instances;
-	});
-	const id = assignIdentifier(session, rawId, args, name);
-	return finish$4(session, args, "deploy", [id], {
-		id,
-		name,
+	if (input.instances !== void 0) {
+		const instances = input.instances;
+		useWorkspaceStore.setState((s) => {
+			const draftEnv = environments(s.workspace).find((e) => e.name === env.name);
+			nodesOf(draftEnv).find((n) => n.id === rawId).instances = instances;
+		});
+	}
+	return {
+		id: assignIdentifier(session, rawId, input.id, input.name),
 		environment: env.name,
 		...parent ? { parent: parent.id } : {}
-	});
+	};
 }
-function instanceAdd(session, args) {
+/** Adds a container or software-system instance to a node and returns its id.
+*  Shared by `deploy instance add` and `apply`. */
+function addInstance(session, input) {
 	const ws = session.workspace();
-	const { env, node } = resolveNode(ws, required$1(args, "node"), flag(args, "env"));
-	const target = resolveElement(ws, required$1(args, "of"));
+	const { env, node } = resolveNode(ws, input.node, input.environment);
+	const target = resolveElement(ws, input.of);
 	let rawId;
 	if (target.type === "container") rawId = session.actions().addContainerInstance(env.name, node.id, target.id);
 	else if (target.type === "softwareSystem") rawId = session.actions().addSoftwareSystemInstance(env.name, node.id, target.id);
-	else throw new CliFailure("USAGE", `--of must be a container or software system, '${target.id}' is a ${target.type}.`);
+	else throw new CliFailure("USAGE", `An instance must be of a container or software system; '${target.id}' is a ${target.type}.`);
 	if (!rawId) throw new CliFailure("VALIDATION", `Could not add an instance of '${target.id}' to '${node.id}'.`);
-	const id = assignIdentifier(session, rawId, args, `${target.name} instance`);
-	return finish$4(session, args, "deploy", [id], {
-		id,
+	return {
+		id: assignIdentifier(session, rawId, input.id, `${target.name} instance`),
 		of: target.id,
 		node: node.id,
 		environment: env.name
-	});
+	};
 }
-function infraAdd(session, args) {
-	const { env, node } = resolveNode(session.workspace(), required$1(args, "node"), flag(args, "env"));
-	const name = required$1(args, "name");
+/** Adds an infrastructure node and returns its id. Shared by `deploy infra add` and `apply`. */
+function addInfrastructure(session, input) {
+	const { env, node } = resolveNode(session.workspace(), input.node, input.environment);
 	const rawId = session.actions().addInfrastructureNode(env.name, node.id);
-	if (!rawId) throw new CliFailure("VALIDATION", `Could not add infrastructure node '${name}' to '${node.id}'.`);
+	if (!rawId) throw new CliFailure("VALIDATION", `Could not add infrastructure node '${input.name}' to '${node.id}'.`);
 	session.actions().updateDeploymentElement(env.name, rawId, {
-		name,
-		technology: flag(args, "technology")
+		name: input.name,
+		technology: input.technology
 	});
-	const id = assignIdentifier(session, rawId, args, name);
-	return finish$4(session, args, "deploy", [id], {
-		id,
-		name,
+	return {
+		id: assignIdentifier(session, rawId, input.id, input.name),
 		node: node.id,
 		environment: env.name
+	};
+}
+function envAdd(session, args) {
+	const name = args.positionals[2] ?? flag(args, "name");
+	if (!name) throw new CliFailure("USAGE", "deploy env add needs an environment name");
+	return finish$4(session, args, "deploy", [], { environment: addEnvironment(session, name) });
+}
+function nodeAdd(session, args) {
+	const name = required$1(args, "name");
+	const added = addNode(session, {
+		environment: required$1(args, "env"),
+		name,
+		parent: flag(args, "parent"),
+		technology: flag(args, "technology"),
+		instances: flag(args, "instances"),
+		id: flag(args, "id")
+	});
+	return finish$4(session, args, "deploy", [added.id], {
+		id: added.id,
+		name,
+		environment: added.environment,
+		...added.parent ? { parent: added.parent } : {}
+	});
+}
+function instanceAdd(session, args) {
+	const added = addInstance(session, {
+		node: required$1(args, "node"),
+		of: required$1(args, "of"),
+		environment: flag(args, "env"),
+		id: flag(args, "id")
+	});
+	return finish$4(session, args, "deploy", [added.id], added);
+}
+function infraAdd(session, args) {
+	const name = required$1(args, "name");
+	const added = addInfrastructure(session, {
+		node: required$1(args, "node"),
+		name,
+		technology: flag(args, "technology"),
+		environment: flag(args, "env"),
+		id: flag(args, "id")
+	});
+	return finish$4(session, args, "deploy", [added.id], {
+		id: added.id,
+		name,
+		node: added.node,
+		environment: added.environment
 	});
 }
 /** Ids a delete of `id` removes: the element, plus a deployment node's whole subtree. */
@@ -8479,6 +8972,1142 @@ var deploymentCommands = [{
 		return handler(openForEdit(args, ctx), args);
 	}
 }];
+//#endregion
+//#region src/cli/commands/dynamic.ts
+function required(args, name) {
+	const value = flag(args, name);
+	if (value === void 0 || value === "true") throw new CliFailure("USAGE", `--${name} is required`);
+	return value;
+}
+/** A 1-based step position, matching the `order` shown for the step. */
+function stepNumber(args, name, count) {
+	const raw = required(args, name);
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 1 || n > count) throw new CliFailure("USAGE", `--${name} must be an integer between 1 and ${count} (got '${raw}')`);
+	return n;
+}
+function dynamicView(session, key) {
+	const view = findViewHelper(session.workspace(), key);
+	if (!view) throw new CliFailure("NOT_FOUND", `No view '${key}'.`);
+	if (view.type !== "dynamic") throw new CliFailure("USAGE", `View '${key}' is a ${view.type} view, not a dynamic view.`);
+	return view;
+}
+function describeSteps(view) {
+	return view.relationships.map((s, i) => ({
+		index: i + 1,
+		relationship: s.id,
+		from: s.sourceId,
+		to: s.destinationId,
+		...s.response ? { response: true } : {},
+		...s.description ? { description: s.description } : {}
+	}));
+}
+function finish$3(session, args, command, viewKey, warnings) {
+	const save = session.save({ dryRun: boolFlag(args, "dry-run") });
+	return {
+		ok: true,
+		command,
+		file: session.file,
+		changed: save.changed ? { views: [viewKey] } : {},
+		data: {
+			steps: describeSteps(findViewHelper(session.workspace(), viewKey)),
+			...save.diff !== void 0 ? { diff: save.diff } : {}
+		},
+		warnings
+	};
+}
+/** Appends a step to a dynamic view, reusing a relationship `from -> to` or
+*  creating one. Shared by `step add` and `apply`. */
+function addStep(session, viewKey, input, warnings) {
+	const view = dynamicView(session, viewKey);
+	const ws = session.workspace();
+	const from = resolveElement(ws, input.from);
+	const to = resolveElement(ws, input.to);
+	if (from.id === to.id) throw new CliFailure("VALIDATION", "A step needs two different elements.");
+	const eligible = new Set(eligibleStepElements(ws, view).map((e) => e.id));
+	for (const el of [from, to]) if (!eligible.has(el.id)) throw new CliFailure("USAGE", `'${el.id}' (${el.type}) cannot take part in steps of view '${viewKey}'.`, [...eligible]);
+	const forward = ws.model.relationships.some((r) => r.sourceId === from.id && r.destinationId === to.id);
+	const reverse = ws.model.relationships.some((r) => r.sourceId === to.id && r.destinationId === from.id);
+	if (input.response) {
+		if (forward) throw new CliFailure("USAGE", `A response step needs no forward relationship ${from.id} -> ${to.id}; one exists, so the step would not be a response.`);
+		if (!reverse) throw new CliFailure("USAGE", `A response step needs an existing relationship ${to.id} -> ${from.id}.`);
+	} else if (!forward && reverse) warnings.push(`No relationship ${from.id} -> ${to.id}; the step is a response over ${to.id} -> ${from.id}. Mark it as a response to make this explicit.`);
+	const before = view.relationships.length;
+	session.actions().addDynamicStep(viewKey, from.id, to.id, input.description);
+	if (findViewHelper(session.workspace(), viewKey).relationships.length === before) throw new CliFailure("USAGE", `The step ${from.id} -> ${to.id} was not added to view '${viewKey}'.`);
+}
+function add$1(session, args, viewKey) {
+	const warnings = [];
+	addStep(session, viewKey, {
+		from: required(args, "from"),
+		to: required(args, "to"),
+		description: flag(args, "description"),
+		response: boolFlag(args, "response")
+	}, warnings);
+	return finish$3(session, args, "step", viewKey, warnings);
+}
+function move$1(session, args, viewKey) {
+	const count = dynamicView(session, viewKey).relationships.length;
+	const index = stepNumber(args, "index", count);
+	const to = stepNumber(args, "to", count);
+	const direction = to < index ? "up" : "down";
+	for (let i = index - 1; i !== to - 1; i += direction === "up" ? -1 : 1) session.actions().moveDynamicStep(viewKey, i, direction);
+	return finish$3(session, args, "step", viewKey, []);
+}
+function remove$1(session, args, viewKey) {
+	const count = dynamicView(session, viewKey).relationships.length;
+	const index = stepNumber(args, "index", count);
+	session.actions().deleteDynamicStep(viewKey, index - 1);
+	return finish$3(session, args, "step", viewKey, []);
+}
+var SUBCOMMANDS = {
+	add: add$1,
+	move: move$1,
+	remove: remove$1
+};
+var dynamicCommands = [{
+	name: "step",
+	summary: "Add, move or remove steps of a dynamic view (indexes are 1-based)",
+	flags: {
+		booleans: MUTATING_BOOLEANS,
+		bySubcommand: {
+			add: {
+				values: [
+					"view",
+					"from",
+					"to",
+					"description"
+				],
+				booleans: ["response"]
+			},
+			move: { values: [
+				"view",
+				"index",
+				"to"
+			] },
+			remove: { values: ["view", "index"] }
+		}
+	},
+	usage: "step add --view <key> --from <ref> --to <ref> [--description <text>] [--response] | step move --view <key> --index N --to M | step remove --view <key> --index N  [--file <dsl>] [--dry-run] [--force]",
+	run(args, ctx) {
+		const sub = args.positionals[0];
+		const handler = sub === void 0 ? void 0 : SUBCOMMANDS[sub];
+		if (!handler) throw new CliFailure("USAGE", `step needs a subcommand: ${Object.keys(SUBCOMMANDS).join(", ")}`);
+		const viewKey = required(args, "view");
+		return handler(openForEdit(args, ctx), args, viewKey);
+	}
+}];
+//#endregion
+//#region src/cli/commands/views.ts
+var DIRECTIONS = [
+	"TB",
+	"BT",
+	"LR",
+	"RL"
+];
+var KEY_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+function finish$2(command, session, args, changed, warnings) {
+	const saved = session.save({ dryRun: boolFlag(args, "dry-run") });
+	return withRenamedViews({
+		ok: true,
+		command,
+		file: session.file,
+		changed: saved.changed ? changed : {},
+		...saved.diff !== void 0 ? { data: { diff: saved.diff } } : {},
+		warnings
+	}, saved.renamedViews);
+}
+/** Replaces the workspace with an edited clone. For the few edits the store has
+*  no action for (view key and description, relationship styles). */
+function patchWorkspace(session, edit) {
+	const next = structuredClone(session.workspace());
+	edit(next);
+	session.actions().resetWorkspaceTo(next);
+}
+function requireView(ws, key) {
+	if (!key) throw new CliFailure("USAGE", "A view key is required");
+	const view = findViewHelper(ws, key);
+	if (!view) throw new CliFailure("NOT_FOUND", `No view '${key}'.`, allViewsOf(ws).map((v) => v.key).slice(0, 5));
+	return view;
+}
+function number(args, name) {
+	const raw = flag(args, name);
+	if (raw === void 0) return void 0;
+	const value = Number(raw);
+	if (!Number.isFinite(value)) throw new CliFailure("USAGE", `--${name} must be a number`);
+	return value;
+}
+function defaultTitle(type, scopeName) {
+	switch (type) {
+		case "systemLandscape": return "System Landscape";
+		case "systemContext": return `${scopeName} — System Context`;
+		case "container": return `${scopeName} — Containers`;
+		case "component": return `${scopeName} — Components`;
+		case "dynamic": return `${scopeName ?? "Workspace"} — Dynamic`;
+		case "deployment": return `${scopeName ?? "Workspace"} — Deployment`;
+	}
+}
+function csv$2(value) {
+	return (value ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+}
+/** Adds a view and returns its key, which is final: the one given, or the
+*  readable default `<scopeId>-<type>`. Shared by `view add` and `apply`. */
+function addView(session, input) {
+	const ws = session.workspace();
+	const { type } = input;
+	let scopeId;
+	let scopeName;
+	if (input.scope === void 0 && (type === "systemContext" || type === "container" || type === "component")) throw new CliFailure("USAGE", `A ${type} view needs a scope.`);
+	if (input.scope !== void 0) {
+		const scope = resolveElement(ws, input.scope);
+		const wanted = type === "component" ? "container" : "softwareSystem";
+		if (type === "systemLandscape" || scope.type !== wanted) throw new CliFailure("VALIDATION", `A ${type} view cannot be scoped to ${scope.type} '${scope.id}'.`);
+		scopeId = scope.id;
+		scopeName = scope.name;
+	}
+	if (type === "deployment" && !input.environment) throw new CliFailure("USAGE", "A deployment view needs an environment.");
+	if (input.key !== void 0) {
+		if (!KEY_PATTERN.test(input.key)) throw new CliFailure("VALIDATION", `Invalid view key '${input.key}'.`);
+		if (findViewHelper(ws, input.key)) throw new CliFailure("VALIDATION", `A view with key '${input.key}' already exists.`);
+	}
+	const key = input.key ?? defaultViewKey(ws, type, scopeId);
+	const title = input.title ?? defaultTitle(type, scopeName);
+	const generated = session.actions().addView(type, scopeId, title, input.environment ? { environment: input.environment } : void 0);
+	patchWorkspace(session, (next) => {
+		const view = findViewHelper(next, generated);
+		view.key = key;
+		if (input.description !== void 0) view.description = input.description;
+	});
+	session.markExplicitViewKey(key);
+	return key;
+}
+function viewAdd(args, session) {
+	const typeFlag = flag(args, "type");
+	const type = typeFlag === void 0 ? void 0 : VIEW_TYPE_WORDS[typeFlag];
+	if (!type) throw new CliFailure("USAGE", `--type must be one of ${Object.keys(VIEW_TYPE_WORDS).join(", ")}`);
+	return { views: [addView(session, {
+		type,
+		scope: flag(args, "scope"),
+		key: flag(args, "key"),
+		title: flag(args, "title"),
+		description: flag(args, "description"),
+		environment: flag(args, "environment")
+	})] };
+}
+/** Updates a view's content, layout and presentation. Validates everything it
+*  can before changing anything. Shared by `view update` and `apply`. */
+function updateView(session, key, input, warnings) {
+	const ws = session.workspace();
+	const view = requireView(ws, key);
+	const include = input.include ?? [];
+	const exclude = input.exclude ?? [];
+	const { autoLayout, title, description, renderAs, sequenceOrder } = input;
+	if (autoLayout !== void 0 && !DIRECTIONS.includes(autoLayout)) throw new CliFailure("USAGE", `auto-layout must be one of ${DIRECTIONS.join(", ")}`);
+	if (renderAs !== void 0 && renderAs !== "sequence" && renderAs !== "diagram") throw new CliFailure("USAGE", `render-as must be sequence or diagram, not '${renderAs}'`);
+	if ((renderAs !== void 0 || sequenceOrder !== void 0) && view.type !== "dynamic") throw new CliFailure("USAGE", `Only a dynamic view can be drawn as a sequence; '${key}' is a ${view.type} view.`);
+	if (include.length + exclude.length === 0 && autoLayout === void 0 && title === void 0 && description === void 0 && renderAs === void 0 && sequenceOrder === void 0) throw new CliFailure("USAGE", `Nothing to update in view '${key}': give at least one of include, exclude, auto-layout, title, description, render-as, sequence-order.`);
+	if (view.locked) warnings.push(`view '${key}' is layout-locked; layout changes were ignored`);
+	const actions = session.actions();
+	for (const ref of include) {
+		const current = new Set(requireView(session.workspace(), key).elements.map((e) => e.id));
+		const ids = ref === "*" ? buildInitialViewContent(ws.model, view.type, view.containerId ?? view.softwareSystemId).elements.map((e) => e.id) : [resolveElement(ws, ref).id];
+		for (const id of ids) if (!current.has(id)) actions.toggleElementInView(key, id);
+	}
+	if (exclude.length > 0) {
+		const ids = exclude.map((ref) => resolveElement(ws, ref).id);
+		actions.removeElementsFromView(key, ids);
+		const remaining = new Set(requireView(session.workspace(), key).elements.map((e) => e.id));
+		for (const id of ids) if (remaining.has(id)) warnings.push(`'${id}' is the view's scope and cannot be excluded`);
+	}
+	if (autoLayout) actions.setLayoutDirection(key, autoLayout);
+	if (title !== void 0) actions.renameView(key, title);
+	if (description !== void 0) patchWorkspace(session, (next) => {
+		findViewHelper(next, key).description = description || void 0;
+	});
+	if (renderAs !== void 0) actions.setViewRenderAs(key, renderAs);
+	if (sequenceOrder !== void 0) {
+		const participants = requireView(session.workspace(), key).elements.map((e) => e.id);
+		const ids = sequenceOrder.map((ref) => resolveElement(session.workspace(), ref).id);
+		for (const id of ids) if (!participants.includes(id)) throw new CliFailure("USAGE", `'${id}' takes no part in the steps of view '${key}'.`, participants);
+		const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
+		if (duplicate) throw new CliFailure("USAGE", `'${duplicate}' is listed twice in the sequence order.`);
+		actions.setSequenceOrder(key, ids);
+	}
+}
+function viewUpdate(args, session, warnings) {
+	const key = args.positionals[1];
+	requireView(session.workspace(), key);
+	const order = flag(args, "sequence-order");
+	updateView(session, key, {
+		include: flagAll(args, "include"),
+		exclude: flagAll(args, "exclude"),
+		autoLayout: flag(args, "auto-layout"),
+		title: flag(args, "title"),
+		description: flag(args, "description"),
+		renderAs: flag(args, "render-as"),
+		sequenceOrder: order === void 0 ? void 0 : csv$2(order)
+	}, warnings);
+	return { views: [key] };
+}
+function viewRemove(args, session) {
+	const key = args.positionals[1];
+	requireView(session.workspace(), key);
+	session.actions().deleteView(key);
+	return { views: [key] };
+}
+var view = {
+	name: "view",
+	summary: "Add, update or remove a view",
+	flags: {
+		booleans: MUTATING_BOOLEANS,
+		bySubcommand: {
+			add: { values: [
+				"type",
+				"scope",
+				"key",
+				"title",
+				"description",
+				"environment"
+			] },
+			update: { values: [
+				"include",
+				"exclude",
+				"auto-layout",
+				"title",
+				"description",
+				"render-as",
+				"sequence-order"
+			] },
+			remove: {}
+		}
+	},
+	usage: [
+		"view add --type landscape|context|container|component|dynamic|deployment [--scope <ref>] [--key <key>] [--title <t>] [--description <d>] [--environment <env>]",
+		"view update <key> [--include <ref|*>]... [--exclude <ref>]... [--auto-layout TB|BT|LR|RL] [--title <t>] [--description <d>] [--render-as sequence|diagram] [--sequence-order <ref,ref,...>]",
+		"view remove <key>",
+		"(all: [--file <dsl>] [--dry-run] [--force])"
+	].join("\n"),
+	run(args, ctx) {
+		const sub = args.positionals[0];
+		if (sub !== "add" && sub !== "update" && sub !== "remove") throw new CliFailure("USAGE", "view requires a subcommand: add, update or remove");
+		const session = openForEdit(args, ctx);
+		const warnings = [];
+		return finish$2("view", session, args, sub === "add" ? viewAdd(args, session) : sub === "update" ? viewUpdate(args, session, warnings) : viewRemove(args, session), warnings);
+	}
+};
+function elementStyle(args, tag) {
+	const style = { tag };
+	for (const name of [
+		"background",
+		"color",
+		"shape",
+		"border",
+		"stroke",
+		"icon"
+	]) {
+		const value = flag(args, name);
+		if (value !== void 0) style[name] = value;
+	}
+	const fontSize = number(args, "font-size");
+	const opacity = number(args, "opacity");
+	const thickness = number(args, "thickness");
+	if (fontSize !== void 0) style.fontSize = fontSize;
+	if (opacity !== void 0) style.opacity = opacity;
+	if (thickness !== void 0) style.strokeWidth = thickness;
+	return style;
+}
+function relationshipStyle(args, tag) {
+	const style = { tag };
+	const color = flag(args, "color");
+	if (color !== void 0) style.color = color;
+	for (const [name, field] of [
+		["thickness", "thickness"],
+		["font-size", "fontSize"],
+		["opacity", "opacity"]
+	]) {
+		const value = number(args, name);
+		if (value !== void 0) style[field] = value;
+	}
+	const dashed = flag(args, "dashed");
+	if (dashed !== void 0) {
+		if (dashed !== "true" && dashed !== "false") throw new CliFailure("USAGE", "--dashed must be true or false");
+		style.dashed = dashed === "true";
+	}
+	return style;
+}
+/** Merges `style` into the element style for its tag. Shared by `style element` and `apply`. */
+function setElementStyle(session, style) {
+	if (Object.keys(style).length === 1) throw new CliFailure("USAGE", `The element style for '${style.tag}' needs at least one property besides the tag.`);
+	session.actions().updateElementStyle(style);
+}
+/** Merges `style` into the relationship style for its tag. Shared by `style relationship` and `apply`. */
+function setRelationshipStyle(session, style) {
+	if (Object.keys(style).length === 1) throw new CliFailure("USAGE", `The relationship style for '${style.tag}' needs at least one property besides the tag.`);
+	patchWorkspace(session, (ws) => {
+		const list = ws.views.configuration.styles.relationships;
+		const idx = list.findIndex((r) => r.tag === style.tag);
+		if (idx >= 0) list[idx] = {
+			...list[idx],
+			...style
+		};
+		else list.push(style);
+	});
+}
+var viewCommands = [view, {
+	name: "style",
+	summary: "Set the style of an element or relationship tag",
+	flags: {
+		booleans: MUTATING_BOOLEANS,
+		bySubcommand: {
+			element: { values: [
+				"tag",
+				"background",
+				"color",
+				"shape",
+				"border",
+				"stroke",
+				"thickness",
+				"font-size",
+				"opacity",
+				"icon"
+			] },
+			relationship: { values: [
+				"tag",
+				"color",
+				"thickness",
+				"dashed",
+				"font-size",
+				"opacity"
+			] }
+		}
+	},
+	usage: [
+		"style element --tag <tag> [--background <c>] [--color <c>] [--shape <s>] [--border <b>] [--stroke <c>] [--thickness <n>] [--font-size <n>] [--opacity <n>] [--icon <url>]",
+		"style relationship --tag <tag> [--color <c>] [--thickness <n>] [--dashed true|false] [--font-size <n>] [--opacity <n>]",
+		"(all: [--file <dsl>] [--dry-run] [--force])"
+	].join("\n"),
+	run(args, ctx) {
+		const sub = args.positionals[0];
+		if (sub !== "element" && sub !== "relationship") throw new CliFailure("USAGE", "style requires a subcommand: element or relationship");
+		const tag = flag(args, "tag");
+		if (!tag || tag === "true") throw new CliFailure("USAGE", `style ${sub} requires --tag`);
+		const session = openForEdit(args, ctx);
+		if (sub === "element") setElementStyle(session, elementStyle(args, tag));
+		else setRelationshipStyle(session, relationshipStyle(args, tag));
+		return finish$2("style", session, args, { styles: [`${sub}:${tag}`] }, []);
+	}
+}];
+//#endregion
+//#region src/cli/commands/apply.ts
+var STATUS = [
+	"Live",
+	"Planned",
+	"Deprecated",
+	"Removed"
+];
+var INTERACTION = ["Synchronous", "Asynchronous"];
+var LINE = [
+	"Curved",
+	"Straight",
+	"Orthogonal"
+];
+var VIEW_TYPES = [
+	"systemLandscape",
+	"systemContext",
+	"container",
+	"component",
+	"dynamic",
+	"deployment"
+];
+var ELEMENT_EXTRAS = {
+	tags: "strings",
+	status: STATUS,
+	owner: "string"
+};
+var REL_TARGET = {
+	id: "string",
+	source: "string",
+	destination: "string",
+	match: "string"
+};
+var REL_STYLE = {
+	interactionStyle: INTERACTION,
+	lineStyle: LINE,
+	tags: "strings"
+};
+var BY_ID_OR_ENDPOINTS = [["id"], ["source", "destination"]];
+var PLAN_OPS = {
+	addPerson: {
+		phase: "model",
+		fields: {
+			ref: "string",
+			name: "string",
+			description: "string",
+			...ELEMENT_EXTRAS
+		},
+		requires: [["ref", "name"]]
+	},
+	addSoftwareSystem: {
+		phase: "model",
+		fields: {
+			ref: "string",
+			name: "string",
+			description: "string",
+			external: "boolean",
+			...ELEMENT_EXTRAS
+		},
+		requires: [["ref", "name"]]
+	},
+	addContainer: {
+		phase: "model",
+		fields: {
+			ref: "string",
+			parent: "string",
+			name: "string",
+			description: "string",
+			technology: "string",
+			...ELEMENT_EXTRAS
+		},
+		requires: [[
+			"ref",
+			"parent",
+			"name"
+		]]
+	},
+	addComponent: {
+		phase: "model",
+		fields: {
+			ref: "string",
+			parent: "string",
+			name: "string",
+			description: "string",
+			technology: "string",
+			...ELEMENT_EXTRAS
+		},
+		requires: [[
+			"ref",
+			"parent",
+			"name"
+		]]
+	},
+	addRelationship: {
+		phase: "model",
+		fields: {
+			source: "string",
+			destination: "string",
+			description: "string",
+			technology: "string",
+			...REL_STYLE
+		},
+		requires: [["source", "destination"]]
+	},
+	updateElement: {
+		phase: "model",
+		fields: {
+			id: "string",
+			name: "string",
+			description: "string",
+			technology: "string",
+			location: ["Internal", "External"],
+			tags: "strings",
+			status: STATUS,
+			owner: "string"
+		},
+		requires: [["id"]]
+	},
+	deleteElement: {
+		phase: "model",
+		fields: { id: "string" },
+		requires: [["id"]]
+	},
+	updateRelationship: {
+		phase: "cli",
+		fields: {
+			...REL_TARGET,
+			description: "string",
+			technology: "string",
+			...REL_STYLE
+		},
+		requires: BY_ID_OR_ENDPOINTS
+	},
+	deleteRelationship: {
+		phase: "cli",
+		fields: { ...REL_TARGET },
+		requires: BY_ID_OR_ENDPOINTS
+	},
+	addView: {
+		phase: "cli",
+		fields: {
+			ref: "string",
+			key: "string",
+			viewType: VIEW_TYPES,
+			scope: "string",
+			environment: "string",
+			title: "string",
+			description: "string"
+		},
+		requires: [["viewType"]]
+	},
+	updateView: {
+		phase: "cli",
+		fields: {
+			view: "string",
+			include: "strings",
+			exclude: "strings",
+			autoLayout: [
+				"TB",
+				"BT",
+				"LR",
+				"RL"
+			],
+			title: "string",
+			description: "string",
+			renderAs: ["sequence", "diagram"],
+			sequenceOrder: "strings"
+		},
+		requires: [["view"]]
+	},
+	addStep: {
+		phase: "cli",
+		fields: {
+			view: "string",
+			from: "string",
+			to: "string",
+			description: "string",
+			response: "boolean"
+		},
+		requires: [[
+			"view",
+			"from",
+			"to"
+		]]
+	},
+	addDeploymentEnvironment: {
+		phase: "cli",
+		fields: { name: "string" },
+		requires: [["name"]]
+	},
+	addDeploymentNode: {
+		phase: "cli",
+		fields: {
+			ref: "string",
+			id: "string",
+			environment: "string",
+			name: "string",
+			parent: "string",
+			technology: "string",
+			instances: "count"
+		},
+		requires: [["environment", "name"]]
+	},
+	addInfrastructureNode: {
+		phase: "cli",
+		fields: {
+			ref: "string",
+			id: "string",
+			node: "string",
+			name: "string",
+			technology: "string",
+			environment: "string"
+		},
+		requires: [["node", "name"]]
+	},
+	addInstance: {
+		phase: "cli",
+		fields: {
+			ref: "string",
+			id: "string",
+			node: "string",
+			of: "string",
+			environment: "string"
+		},
+		requires: [["node", "of"]]
+	},
+	setElementStyle: {
+		phase: "cli",
+		fields: {
+			tag: "string",
+			background: "string",
+			color: "string",
+			shape: "string",
+			border: "string",
+			stroke: "string",
+			icon: "string",
+			thickness: "number",
+			fontSize: "number",
+			opacity: "number"
+		},
+		requires: [["tag"]]
+	},
+	setRelationshipStyle: {
+		phase: "cli",
+		fields: {
+			tag: "string",
+			color: "string",
+			thickness: "number",
+			dashed: "boolean",
+			fontSize: "number",
+			opacity: "number"
+		},
+		requires: [["tag"]]
+	}
+};
+function joinAnd(items) {
+	return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+function kindProblem(kind, value) {
+	if (Array.isArray(kind)) return typeof value === "string" && kind.includes(value) ? null : `must be one of ${kind.join(", ")}`;
+	switch (kind) {
+		case "string": return typeof value === "string" ? null : "must be a string";
+		case "boolean": return typeof value === "boolean" ? null : "must be true or false";
+		case "number": return typeof value === "number" && Number.isFinite(value) ? null : "must be a number";
+		case "strings": return Array.isArray(value) && value.every((v) => typeof v === "string") ? null : "must be an array of strings";
+		case "count": return typeof value === "string" || typeof value === "number" && Number.isInteger(value) && value >= 0 ? null : "must be a whole number or a string such as \"1..N\"";
+	}
+	return null;
+}
+/** Why `candidate` is not a valid plan operation, or null when it is. */
+function planOpProblem(candidate) {
+	if (!isRecord(candidate) || typeof candidate.op !== "string") return "not an object with an \"op\" field";
+	const { op } = candidate;
+	const spec = Object.hasOwn(PLAN_OPS, op) ? PLAN_OPS[op] : void 0;
+	if (!spec) return `unknown op '${op}' (known ops: ${Object.keys(PLAN_OPS).join(", ")})`;
+	const allowed = Object.keys(spec.fields);
+	const extra = Object.keys(candidate).filter((k) => k !== "op" && !allowed.includes(k));
+	if (extra.length > 0) return `${op} does not take ${extra.map((f) => `'${f}'`).join(", ")} (it takes ${allowed.join(", ")}).`;
+	for (const [field, kind] of Object.entries(spec.fields)) {
+		if (candidate[field] === void 0) continue;
+		const problem = kindProblem(kind, candidate[field]);
+		if (problem) return `${op}.${field} ${problem}`;
+	}
+	if (!spec.requires.some((group) => group.every((f) => candidate[f] !== void 0))) return `${op} needs ${spec.requires.map((group) => joinAnd(group)).join(", or ")}`;
+	return null;
+}
+function splitModelOp(op) {
+	const { tags, status, owner, interactionStyle, lineStyle, ...rest } = op;
+	const extras = {};
+	if (op.op === "updateElement") return {
+		edit: op,
+		extras
+	};
+	if (tags !== void 0) extras.tags = tags;
+	if (status !== void 0) extras.status = status;
+	if (owner !== void 0) extras.owner = owner;
+	if (interactionStyle !== void 0) extras.interactionStyle = interactionStyle;
+	if (lineStyle !== void 0) extras.lineStyle = lineStyle;
+	return {
+		edit: rest,
+		extras
+	};
+}
+function mergeTags(existing, added) {
+	if (!added?.length) return void 0;
+	const seen = new Set(existing.map((t) => t.toLowerCase()));
+	const out = [...existing];
+	for (const raw of added) {
+		const t = raw.trim();
+		if (t && !seen.has(t.toLowerCase())) {
+			seen.add(t.toLowerCase());
+			out.push(t);
+		}
+	}
+	return out.length > existing.length ? out : void 0;
+}
+/** EditActions bound to the session's store, mirroring `storeEditActions` in
+*  src/components/ai/aiHelpers.ts (which is React-coupled, so not importable).
+*  Ids the store mints for elements and relationships are recorded in call
+*  order, so each applied add can be matched to what it created. */
+function editActions(s, created, relationships) {
+	const track = (id) => (created.push(id), id);
+	return {
+		addPerson: (name) => track(s().addPerson(name)),
+		addSoftwareSystem: (name, external) => track(s().addSoftwareSystem(name, void 0, external ? "External" : void 0)),
+		addContainer: (systemId, name) => track(s().addContainer(systemId, name)),
+		addComponent: (containerId, name) => track(s().addComponent(containerId, name)),
+		addRelationship: (src, dst, desc, tech) => {
+			const id = s().addRelationship(src, dst, desc, tech);
+			if (id) relationships.push(id);
+			return id;
+		},
+		updateElement: (id, patch) => s().updateElement(id, patch),
+		updateRelationship: (id, patch) => s().updateRelationship(id, patch),
+		deleteElement: (id) => s().deleteElement(id),
+		addView: (type, scopeId, title) => s().addView(type, scopeId, title)
+	};
+}
+var str = (v) => typeof v === "string" ? v : void 0;
+/** Runs one CLI-phase op. `ref` maps plan refs to real ids and view keys. */
+function runCliOp(op, session, ref, refs, warnings, touched) {
+	const findRelationship = () => {
+		const target = str(op.id) ?? `${ref(op.source)}->${ref(op.destination)}`;
+		return resolveRelationship(session.workspace(), target, str(op.match));
+	};
+	const define = (id) => {
+		if (typeof op.ref === "string") refs[op.ref] = id;
+	};
+	switch (op.op) {
+		case "updateRelationship": {
+			const rel = findRelationship();
+			const patch = {};
+			if (op.description !== void 0) patch.description = str(op.description) || void 0;
+			if (op.technology !== void 0) patch.technology = str(op.technology) || void 0;
+			if (op.interactionStyle !== void 0) patch.interactionStyle = op.interactionStyle;
+			if (op.lineStyle !== void 0) patch.lineStyle = op.lineStyle;
+			const tags = mergeTags(rel.tags, op.tags);
+			if (tags) patch.tags = tags;
+			if (Object.keys(patch).length === 0 && op.tags === void 0) throw new CliFailure("USAGE", "Nothing to update: give description, technology, interactionStyle, lineStyle or tags.");
+			session.actions().updateRelationship(rel.id, patch);
+			touched.relationships.add(`${rel.sourceId}->${rel.destinationId}`);
+			return;
+		}
+		case "deleteRelationship": {
+			const rel = findRelationship();
+			session.actions().deleteRelationship(rel.id);
+			session.recordRemoved(rel.id);
+			touched.relationships.add(`${rel.sourceId}->${rel.destinationId}`);
+			return;
+		}
+		case "addView": {
+			const key = addView(session, {
+				type: op.viewType,
+				scope: ref(op.scope),
+				key: str(op.key),
+				title: str(op.title),
+				description: str(op.description),
+				environment: str(op.environment)
+			});
+			define(key);
+			touched.views.add(key);
+			return;
+		}
+		case "updateView": {
+			const key = ref(op.view);
+			const refsOf = (list) => list?.map((r) => r === "*" ? r : ref(r));
+			updateView(session, key, {
+				include: refsOf(op.include),
+				exclude: refsOf(op.exclude),
+				autoLayout: str(op.autoLayout),
+				title: str(op.title),
+				description: str(op.description),
+				renderAs: str(op.renderAs),
+				sequenceOrder: refsOf(op.sequenceOrder)
+			}, warnings);
+			touched.views.add(key);
+			return;
+		}
+		case "addStep": {
+			const key = ref(op.view);
+			addStep(session, key, {
+				from: ref(op.from),
+				to: ref(op.to),
+				description: str(op.description),
+				response: op.response === true
+			}, warnings);
+			touched.views.add(key);
+			return;
+		}
+		case "addDeploymentEnvironment":
+			addEnvironment(session, str(op.name));
+			return;
+		case "addDeploymentNode": {
+			const added = addNode(session, {
+				environment: str(op.environment),
+				name: str(op.name),
+				parent: ref(op.parent),
+				technology: str(op.technology),
+				instances: op.instances === void 0 ? void 0 : String(op.instances),
+				id: str(op.id)
+			});
+			define(added.id);
+			touched.elements.add(added.id);
+			return;
+		}
+		case "addInfrastructureNode": {
+			const added = addInfrastructure(session, {
+				node: ref(op.node),
+				name: str(op.name),
+				technology: str(op.technology),
+				environment: str(op.environment),
+				id: str(op.id)
+			});
+			define(added.id);
+			touched.elements.add(added.id);
+			return;
+		}
+		case "addInstance": {
+			const added = addInstance(session, {
+				node: ref(op.node),
+				of: ref(op.of),
+				environment: str(op.environment),
+				id: str(op.id)
+			});
+			define(added.id);
+			touched.elements.add(added.id);
+			return;
+		}
+		case "setElementStyle": {
+			const style = { tag: str(op.tag) };
+			for (const name of [
+				"background",
+				"color",
+				"shape",
+				"border",
+				"stroke",
+				"icon"
+			]) if (op[name] !== void 0) style[name] = str(op[name]);
+			if (op.fontSize !== void 0) style.fontSize = op.fontSize;
+			if (op.opacity !== void 0) style.opacity = op.opacity;
+			if (op.thickness !== void 0) style.strokeWidth = op.thickness;
+			setElementStyle(session, style);
+			touched.styles.add(`element:${style.tag}`);
+			return;
+		}
+		case "setRelationshipStyle": {
+			const style = { tag: str(op.tag) };
+			if (op.color !== void 0) style.color = str(op.color);
+			if (op.thickness !== void 0) style.thickness = op.thickness;
+			if (op.fontSize !== void 0) style.fontSize = op.fontSize;
+			if (op.opacity !== void 0) style.opacity = op.opacity;
+			if (op.dashed !== void 0) style.dashed = op.dashed;
+			setRelationshipStyle(session, style);
+			touched.styles.add(`relationship:${style.tag}`);
+			return;
+		}
+	}
+}
+function readPlan(file) {
+	let raw;
+	try {
+		raw = JSON.parse(readFileSync(file, "utf8"));
+	} catch (err) {
+		throw new CliFailure("USAGE", `Cannot read plan ${file}: ${err.message}`);
+	}
+	const ops = raw?.operations;
+	if (!Array.isArray(ops)) throw new CliFailure("VALIDATION", "Plan must be a JSON object { \"operations\": [...] }");
+	return ops;
+}
+function failureReason(err) {
+	const candidates = err.candidates?.length ? ` Candidates: ${err.candidates.slice(0, 5).join(", ")}.` : "";
+	return `${err.message}${candidates}`;
+}
+var apply = {
+	name: "apply",
+	summary: "Apply an EditPlan JSON file to the workspace",
+	flags: {
+		values: ["plan"],
+		booleans: MUTATING_BOOLEANS
+	},
+	usage: "apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]",
+	run(args, ctx) {
+		const planFile = flag(args, "plan");
+		if (!planFile) throw new CliFailure("USAGE", "apply requires --plan <file.json>");
+		const raw = readPlan(path.resolve(ctx.cwd, planFile));
+		const session = openSession(discoverWorkspace({
+			file: flag(args, "file"),
+			cwd: ctx.cwd
+		}), { force: boolFlag(args, "force") });
+		const before = session.workspace();
+		const existing = takenIds(before);
+		for (const v of allViewsOf(before)) existing.add(v.key);
+		const definedAt = /* @__PURE__ */ new Map();
+		const entries = raw.map((candidate, index) => {
+			const op = isRecord(candidate) ? candidate : { op: String(candidate?.op ?? "") };
+			if (index >= 300) return {
+				index,
+				op,
+				status: "rejected",
+				reason: `plan exceeds 300 operations`
+			};
+			const problem = planOpProblem(candidate);
+			if (problem) return {
+				index,
+				op,
+				status: "rejected",
+				reason: problem
+			};
+			if (typeof op.ref === "string") {
+				if (existing.has(op.ref)) return {
+					index,
+					op,
+					status: "rejected",
+					reason: `ref '${op.ref}' is already an id or view key in the workspace; use another ref`
+				};
+				if (definedAt.has(op.ref)) return {
+					index,
+					op,
+					status: "rejected",
+					reason: `ref '${op.ref}' is already defined by operation ${definedAt.get(op.ref)}`
+				};
+				definedAt.set(op.ref, index);
+			}
+			return {
+				index,
+				op,
+				status: "applied"
+			};
+		});
+		const modelOps = [];
+		const entryOf = /* @__PURE__ */ new Map();
+		for (const entry of entries) {
+			if (entry.status !== "applied" || PLAN_OPS[entry.op.op].phase !== "model") continue;
+			const { edit, extras } = splitModelOp(entry.op);
+			const clean = isEditOp(edit) ? sanitizeEditOp(edit) : null;
+			if (!clean) {
+				entry.status = "rejected";
+				entry.reason = "an id, ref, parent, source or destination is too long";
+				continue;
+			}
+			modelOps.push(clean);
+			entryOf.set(clean, {
+				entry,
+				extras
+			});
+		}
+		const beforeIds = new Set(flattenElements(before).map((e) => e.id));
+		const beforeViews = new Set(allViewsOf(before).map((v) => v.key));
+		const created = [];
+		const createdRels = [];
+		const result = applyEditPlan({ operations: modelOps }, editActions(() => session.actions(), created, createdRels), before);
+		const touched = {
+			elements: /* @__PURE__ */ new Set(),
+			relationships: /* @__PURE__ */ new Set(),
+			views: /* @__PURE__ */ new Set(),
+			styles: /* @__PURE__ */ new Set()
+		};
+		const elementCreates = [];
+		let relIndex = 0;
+		for (const a of result.applied) {
+			const { entry, extras } = entryOf.get(a.op);
+			if (!a.ok) {
+				entry.status = "skipped";
+				entry.reason = a.reason;
+				continue;
+			}
+			if (/^add(Person|SoftwareSystem|Container|Component)$/.test(a.op.op)) {
+				const id = created[elementCreates.length];
+				elementCreates.push(a);
+				const tags = mergeTags(elementTags(session, id), extras.tags);
+				if (tags || extras.status || extras.owner) session.actions().updateElement(id, {
+					...tags ? { tags } : {},
+					...extras.status ? { status: extras.status } : {},
+					...extras.owner ? { owner: extras.owner } : {}
+				});
+			} else if (a.op.op === "addRelationship") {
+				const id = createdRels[relIndex++];
+				const rel = session.workspace().model.relationships.find((r) => r.id === id);
+				if (rel) {
+					const tags = mergeTags(rel.tags, extras.tags);
+					if (tags || extras.interactionStyle || extras.lineStyle) session.actions().updateRelationship(id, {
+						...tags ? { tags } : {},
+						...extras.interactionStyle ? { interactionStyle: extras.interactionStyle } : {},
+						...extras.lineStyle ? { lineStyle: extras.lineStyle } : {}
+					});
+				}
+			}
+		}
+		const afterApply = session.workspace();
+		const surviving = new Set(flattenElements(afterApply).map((e) => e.id));
+		for (const id of beforeIds) if (!surviving.has(id)) session.recordRemoved(id);
+		const refs = {};
+		if (elementCreates.length > 0) {
+			const ws = structuredClone(afterApply);
+			const taken = takenIds(ws);
+			const names = new Map(flattenElements(ws).map((e) => [e.id, e.name]));
+			elementCreates.forEach((a, i) => {
+				const oldId = created[i];
+				const newId = deriveIdentifier(names.get(oldId) ?? "item", taken);
+				taken.add(newId);
+				try {
+					renameElementId(ws, oldId, newId);
+				} catch (err) {
+					throw new CliFailure("VALIDATION", `Cannot give ${oldId} the id ${newId}: ${err.message}`);
+				}
+				session.recordRename(oldId, newId);
+				const ref = a.op.ref;
+				refs[ref || oldId] = newId;
+			});
+			session.actions().loadWorkspace(ws);
+		}
+		for (const id of createdRels) {
+			const rel = session.workspace().model.relationships.find((r) => r.id === id);
+			if (rel) touched.relationships.add(`${rel.sourceId}->${rel.destinationId}`);
+		}
+		session.settleViewKeys();
+		const warnings = [];
+		const ref = (token) => typeof token === "string" ? refs[token] ?? token : void 0;
+		for (const entry of entries) {
+			if (entry.status !== "applied" || PLAN_OPS[entry.op.op].phase !== "cli") continue;
+			const snapshot = session.workspace();
+			const opWarnings = [];
+			try {
+				runCliOp(entry.op, session, ref, refs, opWarnings, touched);
+				warnings.push(...opWarnings.map((w) => `index ${entry.index} (${entry.op.op}): ${w}`));
+			} catch (err) {
+				if (!(err instanceof CliFailure)) throw err;
+				session.actions().resetWorkspaceTo(structuredClone(snapshot));
+				entry.status = "skipped";
+				entry.reason = failureReason(err);
+			}
+		}
+		const dryRun = boolFlag(args, "dry-run");
+		const save = session.save({ dryRun });
+		const final = session.workspace();
+		const finalIds = new Set(flattenElements(final).map((e) => e.id));
+		const listed = (status) => entries.filter((e) => e.status === status);
+		const skipped = listed("skipped");
+		const rejected = listed("rejected");
+		const describeEntries = (list) => list.map((e) => `index ${e.index} (${e.op.op}): ${e.reason}`).join("; ");
+		if (skipped.length > 0) warnings.unshift(`Skipped ${skipped.length} operation(s): ${describeEntries(skipped)}`);
+		if (rejected.length > 0) warnings.unshift(`Rejected ${rejected.length} invalid operation(s): ${describeEntries(rejected)}`);
+		const newViews = allViewsOf(final).map((v) => v.key).filter((k) => !beforeViews.has(k));
+		const views = [.../* @__PURE__ */ new Set([...newViews, ...touched.views])].filter((k) => allViewsOf(final).some((v) => v.key === k));
+		return {
+			ok: true,
+			command: "apply",
+			file: session.file,
+			changed: save.changed ? {
+				elements: [...[...finalIds].filter((id) => !beforeIds.has(id)), ...touched.elements],
+				views,
+				...touched.relationships.size > 0 ? { relationships: [...touched.relationships] } : {},
+				...touched.styles.size > 0 ? { styles: [...touched.styles] } : {}
+			} : {},
+			data: {
+				applied: listed("applied").length,
+				skipped: skipped.length + rejected.length,
+				ops: entries.map((e) => ({
+					index: e.index,
+					op: e.op.op,
+					...typeof e.op.ref === "string" ? { ref: e.op.ref } : {},
+					...typeof e.op.name === "string" ? { name: e.op.name } : {},
+					status: e.status,
+					...e.reason ? { reason: e.reason } : {}
+				})),
+				rejected: rejected.map((e) => ({
+					index: e.index,
+					reason: e.reason
+				})),
+				refs,
+				saved: !dryRun && save.changed,
+				...Object.keys(save.renamedViews).length > 0 ? { renamedViews: save.renamedViews } : {},
+				...save.diff !== void 0 ? { diff: save.diff } : {}
+			},
+			warnings
+		};
+	}
+};
+/** Current tags of a model element (flattenElements drops them). */
+function elementTags(session, id) {
+	const { model } = session.workspace();
+	for (const sys of model.softwareSystems) {
+		if (sys.id === id) return sys.tags;
+		for (const c of sys.containers) {
+			if (c.id === id) return c.tags;
+			for (const comp of c.components) if (comp.id === id) return comp.tags;
+		}
+	}
+	return model.people.find((p) => p.id === id)?.tags ?? [];
+}
+var applyCommands = [apply];
 //#endregion
 //#region src/cli/commands/docs.ts
 /** Deployment and infrastructure nodes, matched by identifier only. */
@@ -8668,121 +10297,6 @@ var docsCommands = [{
 	}
 }];
 //#endregion
-//#region src/cli/commands/dynamic.ts
-function required(args, name) {
-	const value = flag(args, name);
-	if (value === void 0 || value === "true") throw new CliFailure("USAGE", `--${name} is required`);
-	return value;
-}
-/** A 1-based step position, matching the `order` shown for the step. */
-function stepNumber(args, name, count) {
-	const raw = required(args, name);
-	const n = Number(raw);
-	if (!Number.isInteger(n) || n < 1 || n > count) throw new CliFailure("USAGE", `--${name} must be an integer between 1 and ${count} (got '${raw}')`);
-	return n;
-}
-function dynamicView(session, key) {
-	const view = findViewHelper(session.workspace(), key);
-	if (!view) throw new CliFailure("NOT_FOUND", `No view '${key}'.`);
-	if (view.type !== "dynamic") throw new CliFailure("USAGE", `View '${key}' is a ${view.type} view, not a dynamic view.`);
-	return view;
-}
-function describeSteps(view) {
-	return view.relationships.map((s, i) => ({
-		index: i + 1,
-		relationship: s.id,
-		from: s.sourceId,
-		to: s.destinationId,
-		...s.response ? { response: true } : {},
-		...s.description ? { description: s.description } : {}
-	}));
-}
-function finish$3(session, args, command, viewKey, warnings) {
-	const save = session.save({ dryRun: boolFlag(args, "dry-run") });
-	return {
-		ok: true,
-		command,
-		file: session.file,
-		changed: save.changed ? { views: [viewKey] } : {},
-		data: {
-			steps: describeSteps(findViewHelper(session.workspace(), viewKey)),
-			...save.diff !== void 0 ? { diff: save.diff } : {}
-		},
-		warnings
-	};
-}
-function add$1(session, args, viewKey) {
-	const view = dynamicView(session, viewKey);
-	const ws = session.workspace();
-	const from = resolveElement(ws, required(args, "from"));
-	const to = resolveElement(ws, required(args, "to"));
-	if (from.id === to.id) throw new CliFailure("VALIDATION", "A step needs two different elements.");
-	const eligible = new Set(eligibleStepElements(ws, view).map((e) => e.id));
-	for (const el of [from, to]) if (!eligible.has(el.id)) throw new CliFailure("USAGE", `'${el.id}' (${el.type}) cannot take part in steps of view '${viewKey}'.`, [...eligible]);
-	const forward = ws.model.relationships.some((r) => r.sourceId === from.id && r.destinationId === to.id);
-	const reverse = ws.model.relationships.some((r) => r.sourceId === to.id && r.destinationId === from.id);
-	const warnings = [];
-	if (boolFlag(args, "response")) {
-		if (forward) throw new CliFailure("USAGE", `--response needs no forward relationship ${from.id} -> ${to.id}; one exists, so the step would not be a response.`);
-		if (!reverse) throw new CliFailure("USAGE", `--response needs an existing relationship ${to.id} -> ${from.id}.`);
-	} else if (!forward && reverse) warnings.push(`No relationship ${from.id} -> ${to.id}; the step is a response over ${to.id} -> ${from.id}. Pass --response to make this explicit.`);
-	const before = view.relationships.length;
-	session.actions().addDynamicStep(viewKey, from.id, to.id, flag(args, "description"));
-	if (findViewHelper(session.workspace(), viewKey).relationships.length === before) throw new CliFailure("USAGE", `The step ${from.id} -> ${to.id} was not added to view '${viewKey}'.`);
-	return finish$3(session, args, "step", viewKey, warnings);
-}
-function move$1(session, args, viewKey) {
-	const count = dynamicView(session, viewKey).relationships.length;
-	const index = stepNumber(args, "index", count);
-	const to = stepNumber(args, "to", count);
-	const direction = to < index ? "up" : "down";
-	for (let i = index - 1; i !== to - 1; i += direction === "up" ? -1 : 1) session.actions().moveDynamicStep(viewKey, i, direction);
-	return finish$3(session, args, "step", viewKey, []);
-}
-function remove$1(session, args, viewKey) {
-	const count = dynamicView(session, viewKey).relationships.length;
-	const index = stepNumber(args, "index", count);
-	session.actions().deleteDynamicStep(viewKey, index - 1);
-	return finish$3(session, args, "step", viewKey, []);
-}
-var SUBCOMMANDS = {
-	add: add$1,
-	move: move$1,
-	remove: remove$1
-};
-var dynamicCommands = [{
-	name: "step",
-	summary: "Add, move or remove steps of a dynamic view (indexes are 1-based)",
-	flags: {
-		booleans: MUTATING_BOOLEANS,
-		bySubcommand: {
-			add: {
-				values: [
-					"view",
-					"from",
-					"to",
-					"description"
-				],
-				booleans: ["response"]
-			},
-			move: { values: [
-				"view",
-				"index",
-				"to"
-			] },
-			remove: { values: ["view", "index"] }
-		}
-	},
-	usage: "step add --view <key> --from <ref> --to <ref> [--description <text>] [--response] | step move --view <key> --index N --to M | step remove --view <key> --index N  [--file <dsl>] [--dry-run] [--force]",
-	run(args, ctx) {
-		const sub = args.positionals[0];
-		const handler = sub === void 0 ? void 0 : SUBCOMMANDS[sub];
-		if (!handler) throw new CliFailure("USAGE", `step needs a subcommand: ${Object.keys(SUBCOMMANDS).join(", ")}`);
-		const viewKey = required(args, "view");
-		return handler(openForEdit(args, ctx), args, viewKey);
-	}
-}];
-//#endregion
 //#region src/cli/commands/elements.ts
 var ADD_TYPES = [
 	"person",
@@ -8798,7 +10312,7 @@ var LOCATIONS = [
 function csv$1(value) {
 	return (value ?? "").split(",").map((t) => t.trim()).filter(Boolean);
 }
-function finish$2(command, session, args, changed, warnings, data) {
+function finish$1(command, session, args, changed, warnings, data) {
 	const saved = session.save({ dryRun: boolFlag(args, "dry-run") });
 	return withRenamedViews({
 		ok: true,
@@ -8905,7 +10419,7 @@ var add = {
 		const finalName = created.name;
 		if (finalName !== name) warnings.push(`name '${name}' already used; created as '${finalName}' (id ${wanted})`);
 		for (const view of allViewsOf(session.workspace())) if (view.locked && view.elements.some((e) => e.id === wanted)) warnings.push(`view '${view.key}' is layout-locked; new element has no position`);
-		return finish$2("add", session, args, { elements: [wanted] }, warnings, {
+		return finish$1("add", session, args, { elements: [wanted] }, warnings, {
 			id: wanted,
 			name: finalName
 		});
@@ -8978,7 +10492,7 @@ var update = {
 			for (const k of dropProps) delete props[k];
 			for (const [k, v] of setProps) props[k] = v;
 		});
-		return finish$2("update", session, args, { elements: [el.id] }, []);
+		return finish$1("update", session, args, { elements: [el.id] }, []);
 	}
 };
 var remove = {
@@ -8997,7 +10511,7 @@ var remove = {
 		const relsAfter = new Set(session.workspace().model.relationships.map((r) => r.id));
 		const removedRels = relsBefore.filter((id) => !relsAfter.has(id));
 		for (const id of [...removedIds, ...removedRels]) session.recordRemoved(id);
-		return finish$2("remove", session, args, { elements: removedIds }, [], { removedRelationships: removedRels.length });
+		return finish$1("remove", session, args, { elements: removedIds }, [], { removedRelationships: removedRels.length });
 	}
 };
 var renameId = {
@@ -9013,7 +10527,7 @@ var renameId = {
 		if (newId !== el.id) requireFreeId(session.workspace(), newId, el.id);
 		rename(el.id, newId);
 		session.recordRename(el.id, newId);
-		return finish$2("rename-id", session, args, { elements: [newId] }, [], {
+		return finish$1("rename-id", session, args, { elements: [newId] }, [], {
 			from: el.id,
 			to: newId
 		});
@@ -9068,7 +10582,7 @@ var elementCommands = [
 			const dropped = [...stepsBefore].filter(([key]) => !stepsAfter.has(key)).map(([, label]) => label);
 			const warnings = dropped.map((label) => `dynamic step dropped (no longer valid in its scope) in view ${label}`);
 			for (const view of allViewsOf(ws)) if (view.locked && changedViews.includes(view.key)) warnings.push(`view '${view.key}' is layout-locked; moved element has no position`);
-			return finish$2("move", session, args, {
+			return finish$1("move", session, args, {
 				elements: [el.id, ...descendantIds(el)],
 				views: changedViews
 			}, warnings, {
@@ -9799,7 +11313,9 @@ var readCommands = [
 				elements: v.elements.length,
 				relationships: v.relationships.length,
 				autoLayout: v.autoLayout?.direction ?? null,
-				locked: v.locked === true
+				locked: v.locked === true,
+				renderAs: v.type === "dynamic" ? v.renderAs ?? "diagram" : null,
+				sequenceOrder: v.type === "dynamic" && v.sequenceOrder?.length ? v.sequenceOrder : null
 			})) });
 		}
 	},
@@ -9851,7 +11367,7 @@ function csv(value) {
 function describe(rel) {
 	return `${rel.sourceId}->${rel.destinationId}`;
 }
-function finish$1(command, session, args, rel, data) {
+function finish(command, session, args, rel, data) {
 	const saved = session.save({ dryRun: boolFlag(args, "dry-run") });
 	return {
 		ok: true,
@@ -9917,7 +11433,7 @@ var relationshipCommands = [
 				lineStyle: patch.lineStyle,
 				...tags.length > 0 ? { tags: [...rel.tags, ...tags.filter((t) => !rel.tags.includes(t))] } : {}
 			});
-			return finish$1("relate", session, args, describe(rel));
+			return finish("relate", session, args, describe(rel));
 		}
 	},
 	{
@@ -9968,7 +11484,7 @@ var relationshipCommands = [
 			}
 			const label = describe(rel);
 			session.actions().updateRelationship(rel.id, patch);
-			return finish$1("update-rel", session, args, label);
+			return finish("update-rel", session, args, label);
 		}
 	},
 	{
@@ -9987,791 +11503,10 @@ var relationshipCommands = [
 			const label = describe(rel);
 			session.actions().deleteRelationship(rel.id);
 			session.recordRemoved(rel.id);
-			return finish$1("unrelate", session, args, label);
+			return finish("unrelate", session, args, label);
 		}
 	}
 ];
-//#endregion
-//#region src/cli/commands/views.ts
-var DIRECTIONS = [
-	"TB",
-	"BT",
-	"LR",
-	"RL"
-];
-var KEY_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
-function finish(command, session, args, changed, warnings) {
-	const saved = session.save({ dryRun: boolFlag(args, "dry-run") });
-	return withRenamedViews({
-		ok: true,
-		command,
-		file: session.file,
-		changed: saved.changed ? changed : {},
-		...saved.diff !== void 0 ? { data: { diff: saved.diff } } : {},
-		warnings
-	}, saved.renamedViews);
-}
-/** Replaces the workspace with an edited clone. For the few edits the store has
-*  no action for (view key and description, relationship styles). */
-function patchWorkspace(session, edit) {
-	const next = structuredClone(session.workspace());
-	edit(next);
-	session.actions().resetWorkspaceTo(next);
-}
-function requireView(ws, key) {
-	if (!key) throw new CliFailure("USAGE", "A view key is required");
-	const view = findViewHelper(ws, key);
-	if (!view) throw new CliFailure("NOT_FOUND", `No view '${key}'.`, allViewsOf(ws).map((v) => v.key).slice(0, 5));
-	return view;
-}
-function number(args, name) {
-	const raw = flag(args, name);
-	if (raw === void 0) return void 0;
-	const value = Number(raw);
-	if (!Number.isFinite(value)) throw new CliFailure("USAGE", `--${name} must be a number`);
-	return value;
-}
-function defaultTitle(type, scopeName) {
-	switch (type) {
-		case "systemLandscape": return "System Landscape";
-		case "systemContext": return `${scopeName} — System Context`;
-		case "container": return `${scopeName} — Containers`;
-		case "component": return `${scopeName} — Components`;
-		case "dynamic": return `${scopeName ?? "Workspace"} — Dynamic`;
-		case "deployment": return `${scopeName ?? "Workspace"} — Deployment`;
-	}
-}
-function viewAdd(args, session) {
-	const ws = session.workspace();
-	const typeFlag = flag(args, "type");
-	const type = typeFlag === void 0 ? void 0 : VIEW_TYPE_WORDS[typeFlag];
-	if (!type) throw new CliFailure("USAGE", `--type must be one of ${Object.keys(VIEW_TYPE_WORDS).join(", ")}`);
-	const scopeRef = flag(args, "scope");
-	let scopeId;
-	let scopeName;
-	if (type !== "systemLandscape" || scopeRef !== void 0) {
-		if (scopeRef === void 0 && (type === "systemContext" || type === "container" || type === "component")) throw new CliFailure("USAGE", `--scope is required for a ${typeFlag} view`);
-		if (scopeRef !== void 0) {
-			const scope = resolveElement(ws, scopeRef);
-			const wanted = type === "component" ? "container" : "softwareSystem";
-			if (type === "systemLandscape" || scope.type !== wanted) throw new CliFailure("VALIDATION", `A ${typeFlag} view cannot be scoped to ${scope.type} '${scope.id}'.`);
-			scopeId = scope.id;
-			scopeName = scope.name;
-		}
-	}
-	const environment = flag(args, "environment");
-	if (type === "deployment" && !environment) throw new CliFailure("USAGE", "A deployment view requires --environment");
-	const requestedKey = flag(args, "key");
-	if (requestedKey !== void 0) {
-		if (!KEY_PATTERN.test(requestedKey)) throw new CliFailure("VALIDATION", `Invalid view key '${requestedKey}'.`);
-		if (findViewHelper(ws, requestedKey)) throw new CliFailure("VALIDATION", `A view with key '${requestedKey}' already exists.`);
-	}
-	const key = requestedKey ?? defaultViewKey(ws, type, scopeId);
-	const title = flag(args, "title") ?? defaultTitle(type, scopeName);
-	const description = flag(args, "description");
-	const generated = session.actions().addView(type, scopeId, title, environment ? { environment } : void 0);
-	patchWorkspace(session, (next) => {
-		const view = findViewHelper(next, generated);
-		view.key = key;
-		if (description !== void 0) view.description = description;
-	});
-	session.markExplicitViewKey(key);
-	return { views: [key] };
-}
-function viewUpdate(args, session, warnings) {
-	const key = args.positionals[1];
-	const ws = session.workspace();
-	const view = requireView(ws, key);
-	const include = flagAll(args, "include");
-	const exclude = flagAll(args, "exclude");
-	const direction = flag(args, "auto-layout");
-	const title = flag(args, "title");
-	const description = flag(args, "description");
-	if (direction !== void 0 && !DIRECTIONS.includes(direction)) throw new CliFailure("USAGE", `--auto-layout must be one of ${DIRECTIONS.join(", ")}`);
-	if (include.length + exclude.length === 0 && !direction && title === void 0 && description === void 0) throw new CliFailure("USAGE", "view update needs at least one of --include, --exclude, --auto-layout, --title, --description");
-	if (view.locked) warnings.push(`view '${key}' is layout-locked; layout changes were ignored`);
-	const actions = session.actions();
-	for (const ref of include) {
-		const current = new Set(requireView(session.workspace(), key).elements.map((e) => e.id));
-		const ids = ref === "*" ? buildInitialViewContent(ws.model, view.type, view.containerId ?? view.softwareSystemId).elements.map((e) => e.id) : [resolveElement(ws, ref).id];
-		for (const id of ids) if (!current.has(id)) actions.toggleElementInView(key, id);
-	}
-	if (exclude.length > 0) {
-		const ids = exclude.map((ref) => resolveElement(ws, ref).id);
-		actions.removeElementsFromView(key, ids);
-		const remaining = new Set(requireView(session.workspace(), key).elements.map((e) => e.id));
-		for (const id of ids) if (remaining.has(id)) warnings.push(`'${id}' is the view's scope and cannot be excluded`);
-	}
-	if (direction) actions.setLayoutDirection(key, direction);
-	if (title !== void 0) actions.renameView(key, title);
-	if (description !== void 0) patchWorkspace(session, (next) => {
-		findViewHelper(next, key).description = description || void 0;
-	});
-	return { views: [key] };
-}
-function viewRemove(args, session) {
-	const key = args.positionals[1];
-	requireView(session.workspace(), key);
-	session.actions().deleteView(key);
-	return { views: [key] };
-}
-var view = {
-	name: "view",
-	summary: "Add, update or remove a view",
-	flags: {
-		booleans: MUTATING_BOOLEANS,
-		bySubcommand: {
-			add: { values: [
-				"type",
-				"scope",
-				"key",
-				"title",
-				"description",
-				"environment"
-			] },
-			update: { values: [
-				"include",
-				"exclude",
-				"auto-layout",
-				"title",
-				"description"
-			] },
-			remove: {}
-		}
-	},
-	usage: [
-		"view add --type landscape|context|container|component|dynamic|deployment [--scope <ref>] [--key <key>] [--title <t>] [--description <d>] [--environment <env>]",
-		"view update <key> [--include <ref|*>]... [--exclude <ref>]... [--auto-layout TB|BT|LR|RL] [--title <t>] [--description <d>]",
-		"view remove <key>",
-		"(all: [--file <dsl>] [--dry-run] [--force])"
-	].join("\n"),
-	run(args, ctx) {
-		const sub = args.positionals[0];
-		if (sub !== "add" && sub !== "update" && sub !== "remove") throw new CliFailure("USAGE", "view requires a subcommand: add, update or remove");
-		const session = openForEdit(args, ctx);
-		const warnings = [];
-		return finish("view", session, args, sub === "add" ? viewAdd(args, session) : sub === "update" ? viewUpdate(args, session, warnings) : viewRemove(args, session), warnings);
-	}
-};
-function elementStyle(args, tag) {
-	const style = { tag };
-	for (const name of [
-		"background",
-		"color",
-		"shape",
-		"border",
-		"stroke",
-		"icon"
-	]) {
-		const value = flag(args, name);
-		if (value !== void 0) style[name] = value;
-	}
-	const fontSize = number(args, "font-size");
-	const opacity = number(args, "opacity");
-	const thickness = number(args, "thickness");
-	if (fontSize !== void 0) style.fontSize = fontSize;
-	if (opacity !== void 0) style.opacity = opacity;
-	if (thickness !== void 0) style.strokeWidth = thickness;
-	return style;
-}
-function relationshipStyle(args, tag) {
-	const style = { tag };
-	const color = flag(args, "color");
-	if (color !== void 0) style.color = color;
-	for (const [name, field] of [
-		["thickness", "thickness"],
-		["font-size", "fontSize"],
-		["opacity", "opacity"]
-	]) {
-		const value = number(args, name);
-		if (value !== void 0) style[field] = value;
-	}
-	const dashed = flag(args, "dashed");
-	if (dashed !== void 0) {
-		if (dashed !== "true" && dashed !== "false") throw new CliFailure("USAGE", "--dashed must be true or false");
-		style.dashed = dashed === "true";
-	}
-	return style;
-}
-var viewCommands = [view, {
-	name: "style",
-	summary: "Set the style of an element or relationship tag",
-	flags: {
-		booleans: MUTATING_BOOLEANS,
-		bySubcommand: {
-			element: { values: [
-				"tag",
-				"background",
-				"color",
-				"shape",
-				"border",
-				"stroke",
-				"thickness",
-				"font-size",
-				"opacity",
-				"icon"
-			] },
-			relationship: { values: [
-				"tag",
-				"color",
-				"thickness",
-				"dashed",
-				"font-size",
-				"opacity"
-			] }
-		}
-	},
-	usage: [
-		"style element --tag <tag> [--background <c>] [--color <c>] [--shape <s>] [--border <b>] [--stroke <c>] [--thickness <n>] [--font-size <n>] [--opacity <n>] [--icon <url>]",
-		"style relationship --tag <tag> [--color <c>] [--thickness <n>] [--dashed true|false] [--font-size <n>] [--opacity <n>]",
-		"(all: [--file <dsl>] [--dry-run] [--force])"
-	].join("\n"),
-	run(args, ctx) {
-		const sub = args.positionals[0];
-		if (sub !== "element" && sub !== "relationship") throw new CliFailure("USAGE", "style requires a subcommand: element or relationship");
-		const tag = flag(args, "tag");
-		if (!tag || tag === "true") throw new CliFailure("USAGE", `style ${sub} requires --tag`);
-		const session = openForEdit(args, ctx);
-		if (sub === "element") {
-			const next = elementStyle(args, tag);
-			if (Object.keys(next).length === 1) throw new CliFailure("USAGE", "style element needs at least one style flag");
-			session.actions().updateElementStyle(next);
-		} else {
-			const next = relationshipStyle(args, tag);
-			if (Object.keys(next).length === 1) throw new CliFailure("USAGE", "style relationship needs at least one style flag");
-			patchWorkspace(session, (ws) => {
-				const list = ws.views.configuration.styles.relationships;
-				const idx = list.findIndex((r) => r.tag === tag);
-				if (idx >= 0) list[idx] = {
-					...list[idx],
-					...next
-				};
-				else list.push(next);
-			});
-		}
-		return finish("style", session, args, { styles: [`${sub}:${tag}`] }, []);
-	}
-}];
-//#endregion
-//#region src/lib/ai/context.ts
-/** Walk people + systems + containers + components into a flat, ordered list. */
-function flattenElements(ws) {
-	const out = [];
-	for (const p of ws.model.people) out.push({
-		id: p.id,
-		type: "person",
-		name: p.name,
-		description: p.description
-	});
-	for (const sys of ws.model.softwareSystems) {
-		out.push({
-			id: sys.id,
-			type: "softwareSystem",
-			name: sys.name,
-			description: sys.description
-		});
-		for (const c of sys.containers) {
-			out.push({
-				id: c.id,
-				type: "container",
-				name: c.name,
-				description: c.description,
-				technology: c.technology,
-				parentId: sys.id,
-				parentName: sys.name
-			});
-			for (const comp of c.components) out.push({
-				id: comp.id,
-				type: "component",
-				name: comp.name,
-				description: comp.description,
-				technology: comp.technology,
-				parentId: c.id,
-				parentName: c.name
-			});
-		}
-	}
-	return out;
-}
-/** True for an absent or whitespace-only string (missing name/description/tech). */
-function isBlank(value) {
-	return !value || value.trim().length === 0;
-}
-/** Relationships whose description is empty. */
-function relationshipsMissingDescription(ws) {
-	return ws.model.relationships.filter((r) => isBlank(r.description));
-}
-//#endregion
-//#region src/lib/ai/schema.ts
-/** Valid lifecycle status values (mirrors ElementStatus). */
-var ELEMENT_STATUS_VALUES = /* @__PURE__ */ new Set([
-	"Live",
-	"Planned",
-	"Deprecated",
-	"Removed"
-]);
-/** Valid view-type values (mirrors ViewType). */
-var VIEW_TYPE_VALUES = /* @__PURE__ */ new Set([
-	"systemLandscape",
-	"systemContext",
-	"container",
-	"component"
-]);
-/** Maximum length (chars) for description fields. */
-var MAX_DESCRIPTION_LENGTH = 2e3;
-var OP_NAMES = /* @__PURE__ */ new Set([
-	"addPerson",
-	"addSoftwareSystem",
-	"addContainer",
-	"addComponent",
-	"addRelationship",
-	"updateElement",
-	"updateRelationship",
-	"deleteElement",
-	"addView"
-]);
-/** The fields each operation uses, besides `op`. The applier ignores any other
-*  field, so the CLI rejects an operation that carries one instead of dropping
-*  it silently (a plan file has no structured-output schema to stop it). */
-var EDIT_OP_FIELDS = {
-	addPerson: [
-		"ref",
-		"name",
-		"description"
-	],
-	addSoftwareSystem: [
-		"ref",
-		"name",
-		"description",
-		"external"
-	],
-	addContainer: [
-		"ref",
-		"parent",
-		"name",
-		"description",
-		"technology"
-	],
-	addComponent: [
-		"ref",
-		"parent",
-		"name",
-		"description",
-		"technology"
-	],
-	addRelationship: [
-		"source",
-		"destination",
-		"description",
-		"technology"
-	],
-	updateElement: [
-		"id",
-		"name",
-		"description",
-		"technology",
-		"location",
-		"tags",
-		"status",
-		"owner"
-	],
-	updateRelationship: [
-		"id",
-		"description",
-		"technology"
-	],
-	deleteElement: ["id"],
-	addView: [
-		"viewType",
-		"scope",
-		"title"
-	]
-};
-var OP_STRING_FIELDS = [
-	"ref",
-	"id",
-	"name",
-	"description",
-	"technology",
-	"parent",
-	"source",
-	"destination",
-	"owner",
-	"scope",
-	"title"
-];
-function hasValidOpFieldTypes(value) {
-	for (const field of OP_STRING_FIELDS) if (value[field] !== void 0 && typeof value[field] !== "string") return false;
-	if (value.external !== void 0 && typeof value.external !== "boolean") return false;
-	if (value.tags !== void 0 && !isStringArray$1(value.tags)) return false;
-	if (value.location !== void 0 && typeof value.location !== "string") return false;
-	if (value.viewType !== void 0 && typeof value.viewType !== "string") return false;
-	return value.status === void 0 || typeof value.status === "string";
-}
-function isEditOp(value) {
-	if (!isRecord(value) || typeof value.op !== "string" || !OP_NAMES.has(value.op)) return false;
-	if (!hasValidOpFieldTypes(value)) return false;
-	switch (value.op) {
-		case "addPerson":
-		case "addSoftwareSystem": return typeof value.ref === "string" && typeof value.name === "string";
-		case "addContainer":
-		case "addComponent": return typeof value.ref === "string" && typeof value.name === "string" && typeof value.parent === "string";
-		case "addRelationship": return typeof value.source === "string" && typeof value.destination === "string";
-		case "updateElement":
-		case "updateRelationship":
-		case "deleteElement": return typeof value.id === "string";
-		case "addView": return typeof value.viewType === "string" && VIEW_TYPE_VALUES.has(value.viewType);
-		default: return false;
-	}
-}
-/** Strip C0 control characters (U+0000 through U+001F) from a string, preserving
-*  newline and tab when keepLinebreaks is true. */
-function stripControlChars(s, keepLinebreaks) {
-	if (keepLinebreaks) return s.split("").filter((c) => {
-		const code = c.charCodeAt(0);
-		return code >= 32 || code === 9 || code === 10;
-	}).join("");
-	return s.split("").filter((c) => c.charCodeAt(0) >= 32).join("");
-}
-/** Sanitize an EditOp: truncate text fields, strip control chars, enforce id-field
-*  length limits, and cap tags. Returns the sanitized op or null if the op should
-*  be dropped entirely (e.g., an id-field exceeds MAX_ID_FIELD_LENGTH). */
-function sanitizeEditOp(op) {
-	const opAny = op;
-	for (const field of [
-		"ref",
-		"id",
-		"parent",
-		"source",
-		"destination",
-		"scope"
-	]) if (field in opAny && typeof opAny[field] === "string") {
-		if (opAny[field].length > 512) return null;
-	}
-	const result = { ...op };
-	if (typeof result.name === "string") result.name = stripControlChars(result.name, false).slice(0, 200);
-	if (typeof result.description === "string") result.description = stripControlChars(result.description, true).slice(0, MAX_DESCRIPTION_LENGTH);
-	if (typeof result.technology === "string") result.technology = stripControlChars(result.technology, false).slice(0, 100);
-	if (typeof result.owner === "string") result.owner = stripControlChars(result.owner, false).slice(0, 120);
-	if (typeof result.title === "string") result.title = stripControlChars(result.title, false).slice(0, 120);
-	if (Array.isArray(result.tags)) {
-		const tags = result.tags.slice(0, 20).map((t) => {
-			if (typeof t === "string") {
-				const trimmed = t.trim();
-				return trimmed.length <= 80 ? trimmed : null;
-			}
-			return null;
-		}).filter((t) => t !== null && t.length > 0);
-		result.tags = tags.length > 0 ? tags : void 0;
-	}
-	return result;
-}
-//#endregion
-//#region src/lib/ai/operations.ts
-function editOpRank(op) {
-	switch (op.op) {
-		case "addPerson":
-		case "addSoftwareSystem": return 0;
-		case "addContainer": return 1;
-		case "addComponent": return 2;
-		case "addRelationship": return 3;
-		case "updateElement":
-		case "updateRelationship": return 4;
-		case "addView": return 5;
-		case "deleteElement": return 6;
-		default: return 4;
-	}
-}
-function optStr(v) {
-	return typeof v === "string" && v.trim() ? v.trim() : void 0;
-}
-/** Validate an AI-proposed status against the enum, dropping anything invalid so
-*  a bogus value never reaches the store. */
-function optStatus(v) {
-	return typeof v === "string" && ELEMENT_STATUS_VALUES.has(v) ? v : void 0;
-}
-/** Merge AI-proposed category tags into an element's existing tags. Additive by
-*  design: replacing the array would strip structural tags (Element, Container,
-*  Database, …) that drive styling, so "tag your datastores" would silently
-*  break the diagram. Returns a new array only when it genuinely adds a tag
-*  (case-insensitive), else undefined so the update is a no-op. */
-function mergeTags(existing, proposed) {
-	if (!Array.isArray(proposed)) return void 0;
-	const clean = proposed.map((t) => typeof t === "string" ? t.trim() : "").filter(Boolean);
-	if (!clean.length) return void 0;
-	const base = existing ?? [];
-	const seen = new Set(base.map((t) => t.toLowerCase()));
-	const out = [...base];
-	for (const t of clean) {
-		const k = t.toLowerCase();
-		if (!seen.has(k)) {
-			seen.add(k);
-			out.push(t);
-		}
-	}
-	return out.length > base.length ? out : void 0;
-}
-/** Apply each operation in dependency order, resolving refs to real ids. Invalid
-*  ops (unknown parent, missing element, empty name) are skipped, not fatal. */
-function applyEditPlan(plan, actions, ws) {
-	const refMap = /* @__PURE__ */ new Map();
-	const nameToId = /* @__PURE__ */ new Map();
-	const validIds = /* @__PURE__ */ new Set();
-	const systemIds = /* @__PURE__ */ new Set();
-	const containerIds = /* @__PURE__ */ new Set();
-	for (const el of flattenElements(ws)) {
-		validIds.add(el.id);
-		const key = el.name.trim().toLowerCase();
-		if (key && !nameToId.has(key)) nameToId.set(key, el.id);
-		if (el.type === "softwareSystem") systemIds.add(el.id);
-		else if (el.type === "container") containerIds.add(el.id);
-	}
-	const relIds = new Set(ws.model.relationships.map((r) => r.id));
-	const preExistingIds = new Set(validIds);
-	const sameplanContainerParents = /* @__PURE__ */ new Set();
-	const tagsById = /* @__PURE__ */ new Map();
-	for (const p of ws.model.people) tagsById.set(p.id, p.tags);
-	for (const sys of ws.model.softwareSystems) {
-		tagsById.set(sys.id, sys.tags);
-		for (const c of sys.containers) {
-			tagsById.set(c.id, c.tags);
-			for (const comp of c.components) tagsById.set(comp.id, comp.tags);
-		}
-	}
-	const externalSystemIds = new Set(ws.model.softwareSystems.filter((s) => s.location === "External").map((s) => s.id));
-	const systemsWithContainers = new Set(ws.model.softwareSystems.filter((s) => Array.isArray(s.containers) && s.containers.length > 0).map((s) => s.id));
-	const applied = [];
-	const register = (ref, id, name, tags) => {
-		if (ref && !preExistingIds.has(ref) && !refMap.has(ref)) refMap.set(ref, id);
-		validIds.add(id);
-		tagsById.set(id, tags);
-		const key = name.trim().toLowerCase();
-		if (key && !nameToId.has(key)) nameToId.set(key, id);
-	};
-	const resolve = (token) => {
-		if (!token) return null;
-		if (refMap.has(token)) return refMap.get(token);
-		if (validIds.has(token)) return token;
-		return nameToId.get(token.trim().toLowerCase()) ?? null;
-	};
-	const resolveExact = (token) => {
-		if (!token) return null;
-		if (refMap.has(token)) return refMap.get(token);
-		return validIds.has(token) ? token : null;
-	};
-	const skip = (op, reason) => applied.push({
-		op,
-		ok: false,
-		reason
-	});
-	const ok = (op) => applied.push({
-		op,
-		ok: true
-	});
-	const ordered = [...plan.operations].sort((a, b) => editOpRank(a) - editOpRank(b));
-	for (const op of ordered) switch (op.op) {
-		case "addPerson": {
-			if (!op.name?.trim()) {
-				skip(op, "missing name");
-				break;
-			}
-			const id = actions.addPerson(op.name.trim());
-			register(op.ref, id, op.name, ["Element", "Person"]);
-			const desc = optStr(op.description);
-			if (desc) actions.updateElement(id, { description: desc });
-			ok(op);
-			break;
-		}
-		case "addSoftwareSystem": {
-			if (!op.name?.trim()) {
-				skip(op, "missing name");
-				break;
-			}
-			const id = actions.addSoftwareSystem(op.name.trim(), op.external);
-			register(op.ref, id, op.name, ["Element", "Software System"]);
-			systemIds.add(id);
-			if (op.external) externalSystemIds.add(id);
-			const desc = optStr(op.description);
-			if (desc) actions.updateElement(id, { description: desc });
-			ok(op);
-			break;
-		}
-		case "addContainer": {
-			const parentId = resolve(op.parent);
-			if (!parentId) {
-				skip(op, "unknown parent system");
-				break;
-			}
-			if (!systemIds.has(parentId)) {
-				skip(op, "parent is not a software system");
-				break;
-			}
-			if (externalSystemIds.has(parentId)) {
-				skip(op, "parent is an external system");
-				break;
-			}
-			if (!op.name?.trim()) {
-				skip(op, "missing name");
-				break;
-			}
-			const id = actions.addContainer(parentId, op.name.trim());
-			register(op.ref, id, op.name, ["Element", "Container"]);
-			containerIds.add(id);
-			sameplanContainerParents.add(parentId);
-			const desc = optStr(op.description), tech = optStr(op.technology);
-			if (desc || tech) actions.updateElement(id, {
-				description: desc,
-				technology: tech
-			});
-			ok(op);
-			break;
-		}
-		case "addComponent": {
-			const parentId = resolve(op.parent);
-			if (!parentId) {
-				skip(op, "unknown parent container");
-				break;
-			}
-			if (!containerIds.has(parentId)) {
-				skip(op, "parent is not a container");
-				break;
-			}
-			if (!op.name?.trim()) {
-				skip(op, "missing name");
-				break;
-			}
-			const id = actions.addComponent(parentId, op.name.trim());
-			register(op.ref, id, op.name, ["Element", "Component"]);
-			const desc = optStr(op.description), tech = optStr(op.technology);
-			if (desc || tech) actions.updateElement(id, {
-				description: desc,
-				technology: tech
-			});
-			ok(op);
-			break;
-		}
-		case "addRelationship": {
-			const source = resolve(op.source);
-			const destination = resolve(op.destination);
-			if (!source || !destination) {
-				skip(op, "unknown source or destination");
-				break;
-			}
-			if (source === destination) {
-				skip(op, "self-relationship");
-				break;
-			}
-			if (!actions.addRelationship(source, destination, optStr(op.description), optStr(op.technology))) {
-				skip(op, "could not create relationship");
-				break;
-			}
-			ok(op);
-			break;
-		}
-		case "updateElement": {
-			const id = resolveExact(op.id);
-			if (!id) {
-				skip(op, "element not found");
-				break;
-			}
-			if (op.location === "External" && (systemsWithContainers.has(id) || sameplanContainerParents.has(id))) {
-				skip(op, "system has containers");
-				break;
-			}
-			const name = optStr(op.name);
-			const description = optStr(op.description);
-			const technology = optStr(op.technology);
-			const owner = optStr(op.owner);
-			const status = optStatus(op.status);
-			const tags = mergeTags(tagsById.get(id), op.tags);
-			actions.updateElement(id, {
-				...name && { name },
-				...description && { description },
-				...technology && { technology },
-				...tags && { tags },
-				...status && { status },
-				...owner && { owner },
-				location: op.location === "External" || op.location === "Internal" ? op.location : void 0
-			});
-			if (tags) tagsById.set(id, tags);
-			ok(op);
-			break;
-		}
-		case "updateRelationship": {
-			if (!relIds.has(op.id)) {
-				skip(op, "relationship not found");
-				break;
-			}
-			const description = optStr(op.description);
-			const technology = optStr(op.technology);
-			actions.updateRelationship(op.id, {
-				...description && { description },
-				...technology && { technology }
-			});
-			ok(op);
-			break;
-		}
-		case "addView": {
-			const title = optStr(op.title);
-			if (op.viewType === "systemLandscape") {
-				actions.addView("systemLandscape", void 0, title);
-				ok(op);
-				break;
-			}
-			const scopeId = resolve(op.scope);
-			if (!scopeId) {
-				skip(op, "unknown view scope element");
-				break;
-			}
-			if (op.viewType === "systemContext" || op.viewType === "container") {
-				if (!systemIds.has(scopeId)) {
-					skip(op, "view scope is not a software system");
-					break;
-				}
-			} else if (!containerIds.has(scopeId)) {
-				skip(op, "view scope is not a container");
-				break;
-			}
-			actions.addView(op.viewType, scopeId, title);
-			ok(op);
-			break;
-		}
-		case "deleteElement": {
-			const id = resolveExact(op.id);
-			if (!id) {
-				skip(op, "element not found");
-				break;
-			}
-			actions.deleteElement(id);
-			ok(op);
-			break;
-		}
-		default: skip(op, "unknown operation");
-	}
-	const appliedCount = applied.filter((a) => a.ok).length;
-	return {
-		applied,
-		appliedCount,
-		skippedCount: applied.length - appliedCount
-	};
-}
-/** One-line, human-readable summary of an ApplyResult's skipped operations,
-*  or null when everything applied. Reasons are grouped and counted so the UI
-*  can show e.g. "Skipped 2 of 7 changes — unknown parent system (2)." —
-*  applyEditPlan skips invalid ops rather than failing, and silently dropping
-*  them reads as success to the user. */
-function summarizeSkips(result) {
-	if (result.skippedCount === 0) return null;
-	const counts = /* @__PURE__ */ new Map();
-	for (const a of result.applied) {
-		if (a.ok) continue;
-		const reason = a.reason ?? "unknown reason";
-		counts.set(reason, (counts.get(reason) ?? 0) + 1);
-	}
-	const reasons = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([reason, n]) => n > 1 ? `${reason} (${n})` : reason).join(", ");
-	const total = result.applied.length;
-	return `Skipped ${result.skippedCount} of ${total} ${total === 1 ? "change" : "changes"} — ${reasons}.`;
-}
 //#endregion
 //#region src/lib/ai/sweep.ts
 /**
@@ -12696,240 +13431,73 @@ var GAP_KIND = {
 	tech: "missing-technology",
 	rel: "missing-relationship-label"
 };
-var check = {
-	name: "check",
-	summary: "Validate the workspace (parse, integrity, scope, model health, docs)",
-	flags: { booleans: ["fast"] },
-	usage: "check [--fast] [--file <dsl>]",
-	run(args, ctx) {
-		const file = discoverWorkspace({
-			file: flag(args, "file"),
-			cwd: ctx.cwd
-		});
-		const fast = boolFlag(args, "fast");
-		const data = {
-			errors: [],
-			warnings: [],
-			info: [],
-			health: null
-		};
-		let ws;
-		try {
-			ws = openSession(file, { force: true }).workspace();
-		} catch (err) {
-			if (!(err instanceof ParseFailedError)) throw err;
-			data.errors.push(...(err.candidates ?? []).map(parseFinding));
-			return checkResult(file, data);
-		}
-		for (const v of checkModelIntegrity(ws)) data.errors.push({
-			kind: v.code,
-			message: v.message,
-			id: v.elementId ?? v.relationshipId ?? v.viewKey
-		});
-		if (fast) return checkResult(file, data);
-		for (const v of validateScope(ws)) {
-			const finding = {
-				kind: "scope",
-				message: v.message,
-				id: v.elementId ?? v.relationshipId
-			};
-			(v.type === "error" ? data.errors : data.warnings).push(finding);
-		}
-		const gaps = missingInfoGaps(ws);
-		const gapCounts = {};
-		for (const g of gaps) {
-			gapCounts[g.kind] = (gapCounts[g.kind] ?? 0) + 1;
-			data.warnings.push({
-				kind: GAP_KIND[g.kind],
-				message: `${g.label}: ${GAP_KIND[g.kind].replace("missing-", "no ")}`,
-				id: g.targetId
-			});
-		}
-		data.health = {
-			...healthFieldCounts(ws),
-			gaps: gapCounts
-		};
-		data.warnings.push(...orphans(ws), ...missingDocuments(ws, projectRootFor(file)));
-		data.info.push(...findLossyConstructs(readFileSync(file, "utf8")).map((f) => ({
-			kind: `lossy-${f.kind}`,
-			message: describeFinding(f),
-			line: f.line
-		})));
-		return checkResult(file, data);
-	}
-};
-/** EditActions bound to the session's store, mirroring `storeEditActions` in
-*  src/components/ai/aiHelpers.ts (which is React-coupled, so not importable).
-*  Ids the store mints are recorded so refs can be given readable ids later. */
-function editActions(s, created) {
-	const track = (id) => (created.push(id), id);
-	return {
-		addPerson: (name) => track(s().addPerson(name)),
-		addSoftwareSystem: (name, external) => track(s().addSoftwareSystem(name, void 0, external ? "External" : void 0)),
-		addContainer: (systemId, name) => track(s().addContainer(systemId, name)),
-		addComponent: (containerId, name) => track(s().addComponent(containerId, name)),
-		addRelationship: (src, dst, desc, tech) => s().addRelationship(src, dst, desc, tech),
-		updateElement: (id, patch) => s().updateElement(id, patch),
-		updateRelationship: (id, patch) => s().updateRelationship(id, patch),
-		deleteElement: (id) => s().deleteElement(id),
-		addView: (type, scopeId, title) => s().addView(type, scopeId, title)
-	};
-}
-function readPlan(file) {
-	let raw;
-	try {
-		raw = JSON.parse(readFileSync(file, "utf8"));
-	} catch (err) {
-		throw new CliFailure("USAGE", `Cannot read plan ${file}: ${err.message}`);
-	}
-	const ops = raw?.operations;
-	if (!Array.isArray(ops)) throw new CliFailure("VALIDATION", "Plan must be a JSON object { \"operations\": [...] }");
-	const operations = [];
-	const rejected = [];
-	ops.forEach((candidate, index) => {
-		if (operations.length >= 300) return rejected.push({
-			index,
-			reason: `plan exceeds 300 operations`
-		});
-		const problem = planOpProblem(candidate);
-		if (problem) return rejected.push({
-			index,
-			reason: problem
-		});
-		const clean = sanitizeEditOp(candidate);
-		if (clean) operations.push(clean);
-		else rejected.push({
-			index,
-			reason: "an id, ref, parent, source, destination or scope is too long"
-		});
-	});
-	return {
-		operations,
-		rejected
-	};
-}
-var REQUIRED_OP_FIELDS = {
-	addPerson: "ref and name",
-	addSoftwareSystem: "ref and name",
-	addContainer: "ref, parent and name",
-	addComponent: "ref, parent and name",
-	addRelationship: "source and destination",
-	updateElement: "id",
-	updateRelationship: "id",
-	deleteElement: "id",
-	addView: "viewType (systemLandscape, systemContext, container or component; add dynamic and deployment views with `view add`)"
-};
-var ELEMENT_ONLY_FIELDS = /* @__PURE__ */ new Set([
-	"tags",
-	"status",
-	"owner",
-	"location"
-]);
-/** Why a plan entry cannot be applied as written, or null when it can. A field the
-*  operation does not use is an error: the applier would ignore it, and the
-*  caller would never learn that its tags or styles were lost. */
-function planOpProblem(candidate) {
-	if (!isRecord(candidate) || typeof candidate.op !== "string") return "not an object with an \"op\" field";
-	const op = candidate.op;
-	if (!Object.hasOwn(EDIT_OP_FIELDS, op)) return `unknown op '${op}'`;
-	const allowed = EDIT_OP_FIELDS[op];
-	const extra = Object.keys(candidate).filter((k) => k !== "op" && !allowed.includes(k));
-	if (extra.length > 0) {
-		const list = extra.map((f) => `'${f}'`).join(", ");
-		const hint = op.startsWith("add") && op !== "addRelationship" && op !== "addView" && extra.every((f) => ELEMENT_ONLY_FIELDS.has(f)) ? " Set them with an updateElement op whose id is this ref." : "";
-		return `${op} does not take ${list} (it takes ${allowed.join(", ")}).${hint}`;
-	}
-	if (!isEditOp(candidate)) return `${op} needs ${REQUIRED_OP_FIELDS[op]}, with each field of the right type`;
-	return null;
-}
 //#endregion
 //#region src/cli/commands/index.ts
 /** Every command, in help order. New command modules register here. */
 var COMMANDS = [
-	...[
-		init,
-		check,
-		{
-			name: "apply",
-			summary: "Apply an EditPlan JSON file to the workspace",
-			flags: {
-				values: ["plan"],
-				booleans: MUTATING_BOOLEANS
-			},
-			usage: "apply --plan <file.json> [--file <dsl>] [--dry-run] [--force]",
-			run(args, ctx) {
-				const planFile = flag(args, "plan");
-				if (!planFile) throw new CliFailure("USAGE", "apply requires --plan <file.json>");
-				const { operations, rejected } = readPlan(path.resolve(ctx.cwd, planFile));
-				const session = openSession(discoverWorkspace({
-					file: flag(args, "file"),
-					cwd: ctx.cwd
-				}), { force: boolFlag(args, "force") });
-				const before = session.workspace();
-				const beforeIds = new Set(flattenElements(before).map((e) => e.id));
-				const beforeViews = new Set(allViewsOf(before).map((v) => v.key));
-				const created = [];
-				const result = applyEditPlan({ operations }, editActions(() => session.actions(), created), before);
-				const afterApply = session.workspace();
-				const surviving = new Set(flattenElements(afterApply).map((e) => e.id));
-				for (const id of beforeIds) if (!surviving.has(id)) session.recordRemoved(id);
-				const refs = {};
-				const elementCreates = result.applied.filter((a) => a.ok && /^add(Person|SoftwareSystem|Container|Component)$/.test(a.op.op));
-				if (elementCreates.length > 0) {
-					const ws = structuredClone(afterApply);
-					const taken = takenIds(ws);
-					const names = new Map(flattenElements(ws).map((e) => [e.id, e.name]));
-					elementCreates.forEach((a, i) => {
-						const oldId = created[i];
-						const newId = deriveIdentifier(names.get(oldId) ?? "item", taken);
-						taken.add(newId);
-						try {
-							renameElementId(ws, oldId, newId);
-						} catch (err) {
-							throw new CliFailure("VALIDATION", `Cannot give ${oldId} the id ${newId}: ${err.message}`);
-						}
-						session.recordRename(oldId, newId);
-						const ref = a.op.ref;
-						refs[ref || oldId] = newId;
-					});
-					session.actions().loadWorkspace(ws);
-				}
-				const dryRun = boolFlag(args, "dry-run");
-				const save = session.save({ dryRun });
-				const final = session.workspace();
-				const finalIds = new Set(flattenElements(final).map((e) => e.id));
-				const describe = (a) => ({
-					op: a.op.op,
-					..."ref" in a.op && a.op.ref ? { ref: a.op.ref } : {},
-					..."name" in a.op && a.op.name ? { name: a.op.name } : {},
-					status: a.ok ? "applied" : "skipped",
-					...a.reason ? { reason: a.reason } : {}
-				});
-				const skipSummary = summarizeSkips(result);
-				const warnings = [...skipSummary ? [skipSummary] : [], ...rejected.length > 0 ? [`Rejected ${rejected.length} invalid operation(s): ${rejected.map((r) => `index ${r.index}: ${r.reason}`).join("; ")}`] : []];
-				return {
-					ok: true,
-					command: "apply",
-					file: session.file,
-					changed: save.changed ? {
-						elements: [...finalIds].filter((id) => !beforeIds.has(id)),
-						views: allViewsOf(final).map((v) => v.key).filter((k) => !beforeViews.has(k))
-					} : {},
-					data: {
-						applied: result.appliedCount,
-						skipped: result.skippedCount + rejected.length,
-						ops: result.applied.map(describe),
-						rejected,
-						refs,
-						saved: !dryRun && save.changed,
-						...Object.keys(save.renamedViews).length > 0 ? { renamedViews: save.renamedViews } : {},
-						...save.diff !== void 0 ? { diff: save.diff } : {}
-					},
-					warnings
-				};
+	...[init, {
+		name: "check",
+		summary: "Validate the workspace (parse, integrity, scope, model health, docs)",
+		flags: { booleans: ["fast"] },
+		usage: "check [--fast] [--file <dsl>]",
+		run(args, ctx) {
+			const file = discoverWorkspace({
+				file: flag(args, "file"),
+				cwd: ctx.cwd
+			});
+			const fast = boolFlag(args, "fast");
+			const data = {
+				errors: [],
+				warnings: [],
+				info: [],
+				health: null
+			};
+			let ws;
+			try {
+				ws = openSession(file, { force: true }).workspace();
+			} catch (err) {
+				if (!(err instanceof ParseFailedError)) throw err;
+				data.errors.push(...(err.candidates ?? []).map(parseFinding));
+				return checkResult(file, data);
 			}
+			for (const v of checkModelIntegrity(ws)) data.errors.push({
+				kind: v.code,
+				message: v.message,
+				id: v.elementId ?? v.relationshipId ?? v.viewKey
+			});
+			if (fast) return checkResult(file, data);
+			for (const v of validateScope(ws)) {
+				const finding = {
+					kind: "scope",
+					message: v.message,
+					id: v.elementId ?? v.relationshipId
+				};
+				(v.type === "error" ? data.errors : data.warnings).push(finding);
+			}
+			const gaps = missingInfoGaps(ws);
+			const gapCounts = {};
+			for (const g of gaps) {
+				gapCounts[g.kind] = (gapCounts[g.kind] ?? 0) + 1;
+				data.warnings.push({
+					kind: GAP_KIND[g.kind],
+					message: `${g.label}: ${GAP_KIND[g.kind].replace("missing-", "no ")}`,
+					id: g.targetId
+				});
+			}
+			data.health = {
+				...healthFieldCounts(ws),
+				gaps: gapCounts
+			};
+			data.warnings.push(...orphans(ws), ...missingDocuments(ws, projectRootFor(file)));
+			data.info.push(...findLossyConstructs(readFileSync(file, "utf8")).map((f) => ({
+				kind: `lossy-${f.kind}`,
+				message: describeFinding(f),
+				line: f.line
+			})));
+			return checkResult(file, data);
 		}
-	],
+	}],
+	...applyCommands,
 	...readCommands,
 	...elementCommands,
 	...relationshipCommands,
