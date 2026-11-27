@@ -22,6 +22,7 @@ verify:
     check: "`c4hero group add` creates a group whose DSL re-parses with the same members and parent"
   - type: assert
     check: "`c4hero show <ref>` lists the group the element belongs to"
+owner: dev-1
 ---
 
 # Add groups to the CLI and apply plans
@@ -49,6 +50,7 @@ Out of scope: group styling; changes to how the app renders groups.
 - [ ] Add `addGroup`, `updateGroup`, `deleteGroup` to the plan spec in `apply.ts`
 - [ ] Report group membership in `list` and `show`
 - [ ] Tests, CLI reference and modeling skill, then rebuild the plugin bundle
+- [ ] Update the CLI documentation
 
 ## Notes
 

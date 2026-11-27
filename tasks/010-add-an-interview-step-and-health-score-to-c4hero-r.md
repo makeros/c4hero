@@ -19,6 +19,7 @@ verify:
     check: "It asks at least one question about a missing owner, status or description, with a suggested answer"
   - type: assert
     check: "Answers are applied in one `apply` plan and the health percentage rises"
+owner: dev-1
 ---
 
 # Add an interview step and health score to /c4hero:review-model

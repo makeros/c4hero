@@ -19,6 +19,7 @@ verify:
     check: "On a docs-only branch it reports no drift"
   - type: assert
     check: "The proposed plan passes `c4hero apply --dry-run` with no rejected or skipped operations"
+owner: dev-1
 ---
 
 # Add /c4hero:drift to check a branch against the model

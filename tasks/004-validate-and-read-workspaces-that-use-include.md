@@ -20,6 +20,7 @@ verify:
     check: "`c4hero check` on a two-file fixture joined with !include reports no errors, and `list` includes elements from both files"
   - type: assert
     check: "The post-edit hook reports a broken reference in an included workspace instead of skipping validation"
+owner: dev-1
 ---
 
 # Validate and read workspaces that use !include
