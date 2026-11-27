@@ -34,6 +34,15 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
   - Before Claude stops, runs `c4hero check --fast` on every `.dsl` file git reports as modified, added, renamed or untracked, which catches changes made through Bash (sed, heredocs, scripts). Errors are returned to Claude (exit 2) and it keeps working to fix them. It blocks at most once per turn, does nothing outside a git repository, and adds about 40 ms when no `.dsl` file changed.
   - Both `.dsl` hooks skip workspaces using `!include` (includes are not resolved), and a git or CLI failure or timeout never blocks.
 
+## See your diagrams
+
+The plugin edits the `.dsl` file; to see the diagrams, open that file's folder in the c4hero app. There are two ways to do this:
+
+- **app.c4hero.com.** Open [app.c4hero.com](https://app.c4hero.com) in a Chromium-family browser (Chrome, Edge, Brave, Arc, Opera), click **Open collection** and pick the folder that holds the `.dsl` file itself (files in subfolders are not listed). Grant read and write access when the browser asks. While the tab is visible, the app reloads within a second when Claude changes the `.dsl` or `.c4hero.json`. Firefox and Safari can only open a single `.dsl` file (**Open .dsl file**), which does not reload after changes, so reopen it to see them.
+- **A local clone.** In a clone of this repository run `npm install`, then `npm run dev -- --workspace <folder>`. The app opens at `http://localhost:3004`; the first time, pick that folder in the browser's folder picker, and later starts reopen it without asking. This also needs a Chromium-family browser. Add `--terminal` (macOS and Linux only) to run `claude` in a panel next to the diagram; see [Local development](../../README.md#local-development).
+
+Either way the browser reads the folder directly; the files are not uploaded.
+
 ## CLI quickstart
 
 Inside Claude Code the skills, commands and agent run the bundle as `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs"`; Claude resolves the variable for you.
