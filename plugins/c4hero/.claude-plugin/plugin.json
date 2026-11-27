@@ -1,6 +1,6 @@
 {
   "name": "c4hero",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Model C4 architecture in Structurizr DSL through the c4hero CLI, with skills, commands and validation hooks",
   "author": {
     "name": "c4hero maintainers"

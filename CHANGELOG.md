@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.8.0: `/c4hero:review-model` looks at the rendered
+  views.** After the rule review it exports the in-scope views to PNG in one
+  call and reads the images for crowded views, crossing or overlapping edges,
+  truncated or colliding labels, empty views and dynamic views that read
+  better as a sequence. Each visual finding cites its image and proposes a
+  CLI fix (split the view, change the auto-layout direction, shorten a label,
+  render as a sequence); nothing changes until you approve. Without a usable
+  Chromium-based browser the visual pass is skipped and the rest of the
+  review still runs. The images come from the new `c4hero export --temp`
+  (with `--view`, `--views` or `--all`), which writes to a fresh directory
+  under the OS temp directory instead of the repository.
 - **Claude Code plugin 0.7.1: how to see your diagrams.** The plugin README
   has a "See your diagrams" section: open the `.dsl` file's folder at
   app.c4hero.com with **Open collection** in a Chromium-family browser, where

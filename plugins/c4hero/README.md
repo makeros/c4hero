@@ -21,7 +21,7 @@ No build step: the CLI bundle (`bin/c4hero.mjs`) and the export viewer (`viewer/
 ## Requirements
 
 - Node.js 22 or newer.
-- For `export` only: a Chromium-family browser (Chrome, Chromium, Edge, Brave). Set `C4HERO_BROWSER` to its executable path to override auto-detection.
+- For `export` and the visual pass of `/c4hero:review-model` (skipped without one): a Chromium-family browser (Chrome, Chromium, Edge, Brave). Set `C4HERO_BROWSER` to its executable path to override auto-detection.
 
 ## What is included
 

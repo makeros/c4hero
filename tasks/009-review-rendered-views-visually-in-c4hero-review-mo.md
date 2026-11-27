@@ -37,9 +37,9 @@ Out of scope: changing layouts automatically.
 
 ## Tasks
 
-- [ ] Add the export-and-look step to `review-model.md`, writing images outside the repo
-- [ ] Define the visual checks and their fixes
-- [ ] Handle a missing browser (exit 4) gracefully
+- [x] Add the export-and-look step to `review-model.md`, writing images outside the repo
+- [x] Define the visual checks and their fixes
+- [x] Handle a missing browser (exit 4) gracefully
 - [ ] Try it on a crowded view
 
 ## Notes
