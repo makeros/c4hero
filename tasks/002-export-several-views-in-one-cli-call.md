@@ -43,7 +43,7 @@ Out of scope: zip packaging; new export formats.
 - [x] Add `--all`, `--views` and `--out-dir` and validate them against `--out`
 - [x] Render several views in one browser and page session
 - [x] Report per-view results and keep exit code semantics clear for partial failures
-- [ ] Tests, CLI reference and `/c4hero:export`, then rebuild the bundle
+- [x] Tests, CLI reference and `/c4hero:export`, then rebuild the bundle
 
 ## Notes
 
