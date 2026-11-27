@@ -2406,8 +2406,36 @@ var LossyFileError = class extends CliFailure {
 	}
 };
 var ParseFailedError = class extends CliFailure {
+	errors;
 	constructor(message, errors) {
-		super("PARSE_FAILED", message, errors);
+		const details = errors.map((e) => typeof e === "string" ? stringDetail(e) : e);
+		super("PARSE_FAILED", message, details.map(describeParseError));
+		this.errors = details;
+	}
+};
+function stringDetail(text) {
+	const m = /^line (\d+): (.*)$/s.exec(text);
+	return m ? {
+		kind: "parse",
+		line: Number(m[1]),
+		message: m[2]
+	} : {
+		kind: "parse",
+		line: 0,
+		message: text
+	};
+}
+/** `line N: message`, prefixed with the file for an error in an included file. */
+function describeParseError(e) {
+	const where = e.line > 0 ? `line ${e.line}: ` : "";
+	return `${e.file ? `${e.file} ` : ""}${where}${e.message}`;
+}
+/** A mutating command on a workspace that `!include`s other files. Writing
+*  back into included files is not supported, and a rewrite of the workspace
+*  file alone would inline them, so `--force` does not override this. */
+var IncludeRefusedError = class extends CliFailure {
+	constructor(findings) {
+		super("LOSSY_FILE", "This workspace uses !include; the CLI only reads such workspaces and never rewrites them, even with --force. Edit the DSL files by hand.", findings);
 	}
 };
 // src/lib/docPath.ts
@@ -2476,6 +2504,125 @@ function docsRootFor(workspacePath) {
 		if (dirname(dir) === dir) return start;
 	}
 }
+// src/cli/includes.ts
+var REMOTE = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** `!include` directives in `source`, found by the real lexer, so an `!include`
+*  inside a comment or a string is not one. At most one per line: the lexer
+*  reads a directive to the end of its line. */
+function includeDirectives(source) {
+	const out = [];
+	for (const token of lex(source).tokens) {
+		if (token.type !== "KEYWORD" || !/^!include(\s|$)/.test(token.value)) continue;
+		out.push({
+			line: token.line,
+			column: token.column,
+			target: includeTarget(token.value.slice(8))
+		});
+	}
+	return out;
+}
+/** The path or URL an `!include` names: the first quoted string or
+*  whitespace-separated word after the directive. */
+function includeTarget(rest) {
+	const trimmed = rest.trim();
+	const quoted = /^"([^"]*)"/.exec(trimmed);
+	if (quoted) return quoted[1];
+	return trimmed.split(/\s+/)[0] ?? "";
+}
+/** True when `source` is a whole workspace (its first statement is
+*  `workspace`), false for a fragment meant to be included. */
+function isWorkspaceSource(source) {
+	const first = lex(source).tokens.find((t) => t.type !== "COMMENT" && t.type !== "NEWLINE");
+	return first?.type === "KEYWORD" && first.value === "workspace";
+}
+/** The `.dsl` files below `dir`, recursively, sorted by path; dot entries are skipped. */
+function dslFilesIn(dir) {
+	const out = [];
+	const walk = (d) => {
+		const entries = readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+		for (const entry of entries) {
+			if (entry.name.startsWith(".")) continue;
+			const full = path.join(d, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else if (entry.isFile() && /\.dsl$/i.test(entry.name)) out.push(full);
+		}
+	};
+	walk(dir);
+	return out;
+}
+/** Reads `entry` and inlines its local `!include`s, recursively. Paths resolve
+*  relative to the including file and must stay inside `root`. A directory
+*  includes every `.dsl` file below it in sorted order. Problems never throw:
+*  a missing path, a path outside `root` or a cycle is an error on the include
+*  line; a remote URL is a warning and its line is kept unresolved. */
+function expandIncludes(entry, root) {
+	const entryPath = path.resolve(entry);
+	const out = {
+		content: "",
+		lines: [],
+		files: [],
+		problems: []
+	};
+	const text = [];
+	const seen = /* @__PURE__ */ new Set();
+	const emit = (value, file, line) => {
+		text.push(value);
+		out.lines.push({
+			file,
+			line
+		});
+	};
+	const expand = (file, content, stack) => {
+		if (!seen.has(file)) {
+			seen.add(file);
+			out.files.push(file);
+		}
+		const byLine = new Map(includeDirectives(content).map((d) => [d.line, d]));
+		content.split("\n").forEach((value, index) => {
+			const lineNo = index + 1;
+			const directive = byLine.get(lineNo);
+			if (!directive) return emit(value, file, lineNo);
+			const problem = (severity, message) => out.problems.push({
+				severity,
+				file,
+				line: lineNo,
+				message
+			});
+			const target = directive.target;
+			if (target === "") {
+				problem("error", "!include needs a file or directory path");
+				return emit(value, file, lineNo);
+			}
+			if (REMOTE.test(target)) {
+				problem("warning", `!include ${target}: remote includes are not resolved; references into it are reported as unresolved`);
+				return emit(value, file, lineNo);
+			}
+			const prefix = value.slice(0, directive.column - 1);
+			if (prefix.trim() !== "") emit(prefix, file, lineNo);
+			const abs = path.resolve(path.dirname(file), target);
+			if (!isInsideRoot(root, abs) || !isInsideRootReal(root, abs)) return problem("error", `!include ${target}: resolves outside the project root ${root}`);
+			if (!existsSync(abs)) return problem("error", `!include ${target}: no such file or directory`);
+			const targets = statSync(abs).isDirectory() ? dslFilesIn(abs) : [abs];
+			for (const included of targets) {
+				if (stack.includes(included)) {
+					problem("error", `!include ${target}: include cycle ${[...stack.slice(stack.indexOf(included)), included].map((f) => path.relative(root, f) || f).join(" -> ")}`);
+					continue;
+				}
+				let body;
+				try {
+					body = readFileSync(included, "utf8");
+				} catch (err) {
+					problem("error", `!include ${target}: cannot read ${included}: ${err.message}`);
+					continue;
+				}
+				expand(included, body, [...stack, included]);
+			}
+		});
+	};
+	expand(entryPath, readFileSync(entryPath, "utf8"), [entryPath]);
+	out.content = text.join("\n");
+	return out;
+}
 // src/cli/discover.ts
 var SKIPPED_DIRS = (name) => name === "node_modules" || name.startsWith("dist") || name.startsWith(".");
 /** Git root above `cwd` (a `.git` directory or worktree file), else `cwd` itself. */
@@ -2494,6 +2641,40 @@ function scanDsl(dir, out) {
 		} else if (entry.isFile() && /\.dsl$/i.test(entry.name)) out.push(full);
 	}
 }
+/** Every `.dsl` under `root`, sorted, skipping `node_modules`, `dist*` and dot-directories. */
+function findDslFiles(root) {
+	const out = [];
+	scanDsl(root, out);
+	return out.sort();
+}
+/** The files `dsl` pulls in through `!include`, transitively (not `dsl` itself);
+*  empty when it has no includes or cannot be read. */
+function includedBy(dsl, root) {
+	let content;
+	try {
+		content = readFileSync(dsl, "utf8");
+	} catch {
+		return [];
+	}
+	if (includeDirectives(content).length === 0) return [];
+	return expandIncludes(dsl, root).files.slice(1);
+}
+/** The workspaces under the project root of `fragment` whose `!include`s
+*  reach it, sorted. Empty when `fragment` is itself a workspace. */
+function workspacesIncluding(fragment) {
+	const abs = path.resolve(fragment);
+	if (isWorkspaceSource(readFileSync(abs, "utf8"))) return [];
+	const root = projectRootFor(abs);
+	return findDslFiles(root).filter((f) => {
+		if (f === abs) return false;
+		try {
+			if (!isWorkspaceSource(readFileSync(f, "utf8"))) return false;
+		} catch {
+			return false;
+		}
+		return includedBy(f, root).includes(abs);
+	});
+}
 function configuredWorkspace(root) {
 	const configPath = path.join(root, ".c4hero", "config.json");
 	if (!existsSync(configPath)) return null;
@@ -2510,7 +2691,8 @@ function configuredWorkspace(root) {
 /** Resolves the `.dsl` a command operates on: `--file`, else the workspace
 *  pinned in `<root>/.c4hero/config.json`, else the only `.dsl` under the git
 *  root (or `cwd` outside a repository), skipping `node_modules`, `dist*` and
-*  dot-directories. Returns an absolute path. */
+*  dot-directories and files another `.dsl` there `!include`s. Returns an
+*  absolute path. */
 function discoverWorkspace(opts) {
 	const file = opts.file ?? configuredWorkspace(findRoot(opts.cwd));
 	if (file !== null && file !== void 0) {
@@ -2519,9 +2701,11 @@ function discoverWorkspace(opts) {
 		return abs;
 	}
 	const root = findRoot(opts.cwd);
-	const matches = [];
-	scanDsl(root, matches);
-	matches.sort();
+	let matches = findDslFiles(root);
+	if (matches.length > 1) {
+		const included = new Set(matches.flatMap((m) => includedBy(m, root)));
+		matches = matches.filter((m) => !included.has(m));
+	}
 	if (matches.length === 0) throw new CliFailure("NOT_FOUND", `No .dsl file found under ${root}. Pass --file <path>.`);
 	if (matches.length > 1) throw new CliFailure("MULTIPLE_WORKSPACES", "Several .dsl files found. Pass --file <path> or pin one in .c4hero/config.json.", matches.map((m) => path.relative(root, m)));
 	return matches[0];
@@ -8496,19 +8680,60 @@ function withRenamedViews(result, renamed) {
 /** Loads `file` the way the app opens a .dsl (parseWorkspaceDocument with the
 *  sibling sidecar, then `loadWorkspace`). Throws ParseFailedError on parse
 *  errors, and LossyFileError when a rewrite would drop content unless
-*  `force`. Read-only commands pass `force: true`, since they never write. */
+*  `force`. Read-only commands pass `readOnly` (and `force`, since they never
+*  write): only they resolve `!include`, and their session cannot `save`. A
+*  writable session refuses a file with `!include` even with `force`. */
 function openSession(file, opts) {
 	const dslPath = path.resolve(file);
 	if (!existsSync(dslPath)) throw new CliFailure("NOT_FOUND", `Workspace file not found: ${dslPath}`);
 	const sidecarPath = path.join(path.dirname(dslPath), sidecarName(path.basename(dslPath)));
 	const content = readFileSync(dslPath, "utf8");
+	let source = content;
+	let includes = {
+		files: [dslPath],
+		warnings: []
+	};
+	const includeErrors = [];
+	let locate = (line) => ({ line });
+	if (opts.readOnly) {
+		const expanded = expandIncludes(dslPath, projectRootFor(dslPath));
+		const rel = (f) => f === dslPath ? void 0 : path.relative(path.dirname(dslPath), f);
+		source = expanded.content;
+		includes = {
+			files: expanded.files,
+			warnings: expanded.problems.filter((p) => p.severity === "warning")
+		};
+		for (const p of expanded.problems.filter((x) => x.severity === "error")) includeErrors.push({
+			kind: "include",
+			line: p.line,
+			message: p.message,
+			...optionalFile(rel(p.file))
+		});
+		locate = (line) => {
+			const at = expanded.lines[line - 1];
+			return at ? {
+				line: at.line,
+				...optionalFile(rel(at.file))
+			} : { line };
+		};
+	} else {
+		const found = includeDirectives(content);
+		if (found.length > 0) throw new IncludeRefusedError(found.map((d) => `line ${d.line}: directive \`!include ${d.target}\``));
+	}
 	const sidecarJson = existsSync(sidecarPath) ? readFileSync(sidecarPath, "utf8") : void 0;
 	const { workspace, errors } = parseWorkspaceDocument({
-		content,
+		content: source,
 		fallbackName: path.basename(dslPath, path.extname(dslPath)),
 		sidecarJson
 	});
-	if (errors.length > 0) throw new ParseFailedError(`${dslPath} has ${errors.length} parse error(s)`, errors.map((e) => `line ${e.line}: ${e.message}`));
+	if (errors.length > 0 || includeErrors.length > 0) {
+		const all = [...includeErrors, ...errors.map((e) => ({
+			kind: "parse",
+			message: e.message,
+			...locate(e.line)
+		}))];
+		throw new ParseFailedError(`${dslPath} has ${all.length} parse error(s)`, all);
+	}
 	if (!opts.force) {
 		const findings = findLossyConstructs(content);
 		if (findings.length > 0) throw new LossyFileError(findings.map(describeFinding));
@@ -8536,6 +8761,8 @@ function openSession(file, opts) {
 	}
 	return {
 		file: dslPath,
+		source,
+		includes,
 		workspace() {
 			const ws = useWorkspaceStore.getState().workspace;
 			if (!ws) throw new Error("No workspace loaded");
@@ -8556,6 +8783,7 @@ function openSession(file, opts) {
 			renameAutoViews();
 		},
 		save({ dryRun }) {
+			if (opts.readOnly) throw new Error("save() called on a read-only session");
 			const renamedViews = { ...renameAutoViews() };
 			const ws = this.workspace();
 			const nextDsl = serializeDSL(ws);
@@ -8583,6 +8811,9 @@ function openSession(file, opts) {
 			return result;
 		}
 	};
+}
+function optionalFile(file) {
+	return file === void 0 ? {} : { file };
 }
 function tally(ws) {
 	let elements = 0;
@@ -11157,7 +11388,10 @@ function createExportCommand(deps) {
 			const session = openSession(discoverWorkspace({
 				file: flag(args, "file"),
 				cwd: ctx.cwd
-			}), { force: true });
+			}), {
+				force: true,
+				readOnly: true
+			});
 			const ws = session.workspace();
 			const allKeys = allViewsOf(ws).map((v) => v.key);
 			const keys = mode.kind === "single" ? [mode.view] : mode.views === "all" ? allKeys : mode.views;
@@ -11201,7 +11435,7 @@ function createExportCommand(deps) {
 			if (candidates.length === 0) throw envFailure("No Chromium-based browser was found.");
 			const sidecarPath = path.join(path.dirname(session.file), sidecarName(path.basename(session.file)));
 			const input = {
-				dsl: readFileSync(session.file, "utf8"),
+				dsl: session.source,
 				sidecar: existsSync(sidecarPath) ? readFileSync(sidecarPath, "utf8") : null,
 				name: path.basename(session.file, path.extname(session.file))
 			};
@@ -11305,7 +11539,10 @@ function load(args, ctx) {
 	});
 	return {
 		file,
-		ws: openSession(file, { force: true }).workspace()
+		ws: openSession(file, {
+			force: true,
+			readOnly: true
+		}).workspace()
 	};
 }
 function children(el) {
@@ -13472,15 +13709,12 @@ function checkResult(file, data) {
 		}
 	};
 }
-function parseFinding(text) {
-	const m = /^line (\d+): (.*)$/s.exec(text);
-	return m ? {
-		kind: "parse",
-		message: m[2],
-		line: Number(m[1])
-	} : {
-		kind: "parse",
-		message: text
+function parseFinding(e) {
+	return {
+		kind: e.kind,
+		message: e.message,
+		...e.line > 0 ? { line: e.line } : {},
+		...e.file ? { file: e.file } : {}
 	};
 }
 function allElements(ws) {
@@ -13538,7 +13772,7 @@ var COMMANDS = [
 		flags: { booleans: ["fast"] },
 		usage: "check [--fast] [--file <dsl>]",
 		run(args, ctx) {
-			const file = discoverWorkspace({
+			const requested = discoverWorkspace({
 				file: flag(args, "file"),
 				cwd: ctx.cwd
 			});
@@ -13549,13 +13783,39 @@ var COMMANDS = [
 				info: [],
 				health: null
 			};
-			let ws;
+			let file = requested;
+			const including = workspacesIncluding(requested);
+			if (including.length > 0) {
+				file = including[0];
+				data.fragment = requested;
+				if (including.length > 1) data.warnings.push({
+					kind: "include",
+					message: `${requested} is also included by ${including.slice(1).join(", ")}; only ${file} was checked`
+				});
+			} else if (!isWorkspaceSource(readFileSync(requested, "utf8"))) data.warnings.push({
+				kind: "not-a-workspace",
+				message: `${requested} has no workspace block and no workspace under ${projectRootFor(requested)} includes it; nothing in it was checked`
+			});
+			let session;
 			try {
-				ws = openSession(file, { force: true }).workspace();
+				session = openSession(file, {
+					force: true,
+					readOnly: true
+				});
 			} catch (err) {
 				if (!(err instanceof ParseFailedError)) throw err;
-				data.errors.push(...(err.candidates ?? []).map(parseFinding));
+				data.errors.push(...err.errors.map(parseFinding));
 				return checkResult(file, data);
+			}
+			const ws = session.workspace();
+			for (const w of session.includes.warnings) {
+				const rel = w.file === file ? void 0 : path.relative(path.dirname(file), w.file);
+				data.warnings.push({
+					kind: "include",
+					message: w.message,
+					line: w.line,
+					...rel ? { file: rel } : {}
+				});
 			}
 			for (const v of checkModelIntegrity(ws)) data.errors.push({
 				kind: v.code,
