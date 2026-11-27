@@ -1,7 +1,7 @@
 ---
 description: Check the current branch against the c4hero model, report architecture drift with file citations, and propose a plan to apply on approval.
 argument-hint: "[base]"
-allowed-tools: Bash(node *c4hero.mjs*), Bash(git rev-parse *), Bash(git merge-base *), Bash(git diff *), Bash(git log *), Bash(git show *), Bash(git status *), Read, Glob, Grep, Write
+allowed-tools: Bash(node *c4hero.mjs*), Bash(git rev-parse *), Bash(git merge-base *), Bash(git diff *), Bash(git log *), Bash(git show *), Bash(git status *), Bash(git grep *), Read, Glob, Grep, Write
 ---
 
 Check whether this branch changed the architecture without changing the model. Look only at what the branch changed (`git diff <base>...HEAD`), compare it with the c4hero model, and report the drift with the files that show it and a ready plan. Follow the `c4hero-modeling` skill for CLI usage and the `model-from-codebase` skill for mapping code to C4.
@@ -55,7 +55,9 @@ If no file is architecture-relevant, skip to step 6 and report no drift.
 
 ## 4. Read the relevant changes
 
-For each relevant file run `git diff <base>...HEAD -- <path>` and read the added (`+`) and removed (`-`) lines. A hunk header `@@ -a,b +c,d @@` gives the line numbers: count from `c` for added lines (the `HEAD` side) and from `a` for removed lines (the base side). Read the whole file on `HEAD` (Read) or on the base (`git show <base>:<path>`) only when a hunk alone does not say what a call reaches.
+For each relevant file run `git diff <base>...HEAD -- <path>` and read the added (`+`) and removed (`-`) lines. Read the whole file on `HEAD` (Read) or on the base (`git show <base>:<path>`) only when a hunk alone does not say what a call reaches.
+
+Do not cite line numbers counted from hunk headers: counting lines inside a hunk is easy to get wrong by one. Take the number of an added line from Grep with line numbers (`-n`) on the file in the working tree, or from Read. For a removed line, count from the `a` in the hunk header `@@ -a,b +c,d @@`, and mark it `(base)`.
 
 Look for the signals `/c4hero:trace` follows across containers:
 
