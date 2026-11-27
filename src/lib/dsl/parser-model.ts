@@ -152,7 +152,7 @@ export function parseModelBody(
             if (kw === 'properties') {
                 p.advance()
                 p.skipNewlines()
-                p.skipBraceBlock()
+                if (!consumeGroupSeparatorBlock(p)) p.skipBraceBlock()
                 continue
             }
 
@@ -662,6 +662,31 @@ function parseElementPropertyOnElement(p: ContextAwareParser, element: Element, 
         p.skipNewlines()
         p.skipBraceBlock()
     }
+}
+
+/** The serializer writes `properties { "structurizr.groupSeparator" "/" }` in
+ *  the model whenever groups are nested, and the separator it implies is the
+ *  one c4hero always uses, so that block round-trips. Consumes it and returns
+ *  true when the block at the cursor holds exactly that; otherwise leaves the
+ *  cursor where it was and returns false, so other model properties are still
+ *  reported as skipped. */
+function consumeGroupSeparatorBlock(p: ContextAwareParser): boolean {
+    if (!p.check('LBRACE')) return false
+    const start = p.pos
+    p.advance()
+    const values: string[] = []
+    while (!p.check('RBRACE') && p.peekType() !== 'EOF') {
+        const t = p.advance()
+        if (t.type === 'NEWLINE') continue
+        if (t.type !== 'STRING' && t.type !== 'IDENTIFIER') { p.pos = start; return false }
+        values.push(t.value)
+    }
+    if (!p.check('RBRACE') || values.length !== 2 || values[0] !== 'structurizr.groupSeparator' || values[1] !== '/') {
+        p.pos = start
+        return false
+    }
+    p.advance()
+    return true
 }
 
 /** Parse a `properties { "key" "value" ... }` block and attach known

@@ -6,6 +6,7 @@ import { discoverWorkspace } from '../discover'
 import type { CliResult } from '../output'
 import { parentMap, resolveElement } from '../resolve'
 import { openSession } from '../session'
+import { groupRef, innermostGroup } from './groups'
 import type { CommandContext, CommandModule } from './types'
 
 const ELEMENT_TYPES = ['person', 'softwareSystem', 'container', 'component'] as const
@@ -30,13 +31,20 @@ function allElements(ws: Workspace): ModelElement[] {
   return roots.flatMap((r) => [r, ...descendants(r)])
 }
 
-function summarize(el: ModelElement, parent: ModelElement | undefined) {
+/** The ref of the innermost group `id` belongs to, or undefined. */
+function groupOf(ws: Workspace, id: string): string | undefined {
+  const g = innermostGroup(ws, id)
+  return g ? groupRef(ws, g) : undefined
+}
+
+function summarize(el: ModelElement, parent: ModelElement | undefined, group: string | undefined) {
   const tech = (el as Container | Component).technology
   return {
     id: el.id,
     type: el.type,
     name: el.name,
     ...(parent ? { parent: parent.id } : {}),
+    ...(group ? { group } : {}),
     ...(el.description ? { description: el.description } : {}),
     ...(tech ? { technology: tech } : {}),
     ...((el.type === 'person' || el.type === 'softwareSystem') && el.location === 'External' ? { external: true } : {}),
@@ -67,7 +75,7 @@ const list: CommandModule = {
     const pool = parent ? children(parent) : allElements(ws)
     const elements = pool
       .filter((el) => type === undefined || el.type === type)
-      .map((el) => summarize(el, parents.get(el.id)))
+      .map((el) => summarize(el, parents.get(el.id), groupOf(ws, el.id)))
     return result('list', file, { elements })
   },
 }
@@ -106,6 +114,7 @@ const show: CommandModule = {
       owner: el.owner ?? null,
       location: location ?? null,
       parent: parent?.id ?? null,
+      group: groupOf(ws, el.id) ?? null,
       children: children(el).map((c) => c.id),
       incoming: ws.model.relationships.filter((r) => r.destinationId === el.id).map(rel),
       outgoing: ws.model.relationships.filter((r) => r.sourceId === el.id).map(rel),

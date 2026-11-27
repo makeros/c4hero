@@ -4,6 +4,7 @@ import { docsCommands } from './docs'
 import { dynamicCommands } from './dynamic'
 import { elementCommands } from './elements'
 import { exportCommands } from './export'
+import { groupCommands } from './groups'
 import { readCommands } from './read'
 import { relationshipCommands } from './relationships'
 import type { CommandModule } from './types'
@@ -17,6 +18,7 @@ export const COMMANDS: CommandModule[] = [
   ...readCommands,
   ...elementCommands,
   ...relationshipCommands,
+  ...groupCommands,
   ...docsCommands,
   ...viewCommands,
   ...dynamicCommands,

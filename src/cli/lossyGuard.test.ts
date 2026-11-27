@@ -86,6 +86,16 @@ describe('findLossyConstructs', () => {
       expect(reparsed.impliedRelationships).toBeFalsy()
     })
 
+    it('the group separator block the serializer writes for nested groups', () => {
+      const nested = wrap('group "Zone" {\ngroup "Team" {\n' + SYSTEM + '\n}\n}')
+      const canonical = serializeDSL(parseDSL(nested).workspace)
+      expect(canonical).toContain('"structurizr.groupSeparator" "/"')
+      expect(findLossyConstructs(canonical)).toEqual([])
+      // Any other model property is still unmodelled.
+      expect(kinds(wrap(`properties {\n"structurizr.groupSeparator" "."\n}\n${SYSTEM}`))).toEqual(['4:unmodelled'])
+      expect(kinds(wrap(`properties {\n"structurizr.groupSeparator" "/"\n"other" "x"\n}\n${SYSTEM}`))).toEqual(['4:unmodelled'])
+    })
+
     it('workspace configuration scope', () => {
       const dsl = wrap(SYSTEM, undefined, 'configuration {\nscope softwaresystem\n}')
       expect(findLossyConstructs(dsl)).toEqual([])

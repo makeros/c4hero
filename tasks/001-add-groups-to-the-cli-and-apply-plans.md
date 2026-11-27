@@ -45,10 +45,10 @@ Out of scope: group styling; changes to how the app renders groups.
 
 ## Tasks
 
-- [ ] Design the CLI surface (`group add|update|remove`, flags for members and parent)
-- [ ] Add `src/cli/commands/groups.ts` on top of the store's group actions, with shared functions for `apply`
+- [x] Design the CLI surface (`group add|update|remove`, flags for members and parent)
+- [x] Add `src/cli/commands/groups.ts` on top of the store's group actions, with shared functions for `apply`
 - [ ] Add `addGroup`, `updateGroup`, `deleteGroup` to the plan spec in `apply.ts`
-- [ ] Report group membership in `list` and `show`
+- [x] Report group membership in `list` and `show`
 - [ ] Tests, CLI reference and modeling skill, then rebuild the plugin bundle
 - [ ] Update the CLI documentation
 

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Workspace } from '@/types/model'
-import { parseDSL, serializeDSL } from '@/lib/dsl'
+import { GroupSerializationError, parseDSL, serializeDSL } from '@/lib/dsl'
 import { extractSidecar, serializeSidecar } from '@/lib/sidecar'
 import { sidecarName } from '@/lib/sidecarName'
 import { rekeySidecar } from '@/lib/renameIdentifier'
@@ -157,7 +157,7 @@ export function openSession(file: string, opts: { force: boolean; readOnly?: boo
       if (opts.readOnly) throw new Error('save() called on a read-only session')
       const renamedViews = { ...renameAutoViews() }
       const ws = this.workspace()
-      const nextDsl = serializeDSL(ws)
+      const nextDsl = serializeOrRefuse(ws)
       assertSerializedKeepsContent(ws, nextDsl)
       const extracted = extractSidecar(ws)
       const nextSidecar = extracted ? serializeSidecar(rekeySidecar(extracted, renames, removed)) : null
@@ -189,6 +189,16 @@ export function openSession(file: string, opts: { force: boolean; readOnly?: boo
 
 function optionalFile(file: string | undefined): { file?: string } {
   return file === undefined ? {} : { file }
+}
+
+/** Serializes `ws`; groups the DSL cannot express are a VALIDATION failure, not a crash. */
+function serializeOrRefuse(ws: Workspace): string {
+  try {
+    return serializeDSL(ws)
+  } catch (err) {
+    if (err instanceof GroupSerializationError) throw new CliFailure('VALIDATION', err.message)
+    throw err
+  }
 }
 
 function tally(ws: Workspace): { elements: number; relationships: number; views: number } {

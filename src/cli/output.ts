@@ -10,7 +10,7 @@ export interface CliResult {
   ok: boolean
   command: string
   file?: string
-  changed?: { elements?: string[]; relationships?: string[]; views?: string[]; styles?: string[] }
+  changed?: { elements?: string[]; relationships?: string[]; views?: string[]; styles?: string[]; groups?: string[] }
   data?: unknown
   warnings: string[]
   error?: CliError
