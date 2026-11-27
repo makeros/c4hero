@@ -8813,7 +8813,7 @@ function openSession(file, opts) {
 			if (opts.readOnly) throw new Error("save() called on a read-only session");
 			const renamedViews = { ...renameAutoViews() };
 			const ws = this.workspace();
-			const nextDsl = serializeDSL(ws);
+			const nextDsl = serializeOrRefuse(ws);
 			assertSerializedKeepsContent(ws, nextDsl);
 			const extracted = extractSidecar(ws);
 			const nextSidecar = extracted ? serializeSidecar(rekeySidecar(extracted, renames, removed)) : null;
@@ -8841,6 +8841,15 @@ function openSession(file, opts) {
 }
 function optionalFile(file) {
 	return file === void 0 ? {} : { file };
+}
+/** Serializes `ws`; groups the DSL cannot express are a VALIDATION failure, not a crash. */
+function serializeOrRefuse(ws) {
+	try {
+		return serializeDSL(ws);
+	} catch (err) {
+		if (err instanceof GroupSerializationError) throw new CliFailure("VALIDATION", err.message);
+		throw err;
+	}
 }
 function tally(ws) {
 	let elements = 0;
@@ -8969,7 +8978,7 @@ function assignIdentifier(session, oldId, explicit, name) {
 	session.recordRename(oldId, newId);
 	return newId;
 }
-function finish$4(session, args, command, elements, data) {
+function finish$5(session, args, command, elements, data) {
 	const save = session.save({ dryRun: boolFlag(args, "dry-run") });
 	return {
 		ok: true,
@@ -9048,7 +9057,7 @@ function addInfrastructure(session, input) {
 function envAdd(session, args) {
 	const name = args.positionals[2] ?? flag(args, "name");
 	if (!name) throw new CliFailure("USAGE", "deploy env add needs an environment name");
-	return finish$4(session, args, "deploy", [], { environment: addEnvironment(session, name) });
+	return finish$5(session, args, "deploy", [], { environment: addEnvironment(session, name) });
 }
 function nodeAdd(session, args) {
 	const name = required$1(args, "name");
@@ -9060,7 +9069,7 @@ function nodeAdd(session, args) {
 		instances: flag(args, "instances"),
 		id: flag(args, "id")
 	});
-	return finish$4(session, args, "deploy", [added.id], {
+	return finish$5(session, args, "deploy", [added.id], {
 		id: added.id,
 		name,
 		environment: added.environment,
@@ -9074,7 +9083,7 @@ function instanceAdd(session, args) {
 		environment: flag(args, "env"),
 		id: flag(args, "id")
 	});
-	return finish$4(session, args, "deploy", [added.id], added);
+	return finish$5(session, args, "deploy", [added.id], added);
 }
 function infraAdd(session, args) {
 	const name = required$1(args, "name");
@@ -9085,7 +9094,7 @@ function infraAdd(session, args) {
 		environment: flag(args, "env"),
 		id: flag(args, "id")
 	});
-	return finish$4(session, args, "deploy", [added.id], {
+	return finish$5(session, args, "deploy", [added.id], {
 		id: added.id,
 		name,
 		node: added.node,
@@ -9121,7 +9130,7 @@ function removeElement(session, args) {
 	const { ids, env } = subtreeIds(session.workspace(), ref, flag(args, "env"));
 	session.actions().deleteElements([ids[0]]);
 	for (const id of ids) session.recordRemoved(id);
-	return finish$4(session, args, "deploy", ids, {
+	return finish$5(session, args, "deploy", ids, {
 		removed: ids,
 		environment: env
 	});
@@ -9200,7 +9209,7 @@ function describeSteps(view) {
 		...s.description ? { description: s.description } : {}
 	}));
 }
-function finish$3(session, args, command, viewKey, warnings) {
+function finish$4(session, args, command, viewKey, warnings) {
 	const save = session.save({ dryRun: boolFlag(args, "dry-run") });
 	return {
 		ok: true,
@@ -9242,7 +9251,7 @@ function add$1(session, args, viewKey) {
 		description: flag(args, "description"),
 		response: boolFlag(args, "response")
 	}, warnings);
-	return finish$3(session, args, "step", viewKey, warnings);
+	return finish$4(session, args, "step", viewKey, warnings);
 }
 function move$1(session, args, viewKey) {
 	const count = dynamicView(session, viewKey).relationships.length;
@@ -9250,12 +9259,12 @@ function move$1(session, args, viewKey) {
 	const to = stepNumber(args, "to", count);
 	const direction = to < index ? "up" : "down";
 	for (let i = index - 1; i !== to - 1; i += direction === "up" ? -1 : 1) session.actions().moveDynamicStep(viewKey, i, direction);
-	return finish$3(session, args, "step", viewKey, []);
+	return finish$4(session, args, "step", viewKey, []);
 }
 function remove$1(session, args, viewKey) {
 	const index = stepNumber(args, "index", dynamicView(session, viewKey).relationships.length);
 	session.actions().deleteDynamicStep(viewKey, index - 1);
-	return finish$3(session, args, "step", viewKey, []);
+	return finish$4(session, args, "step", viewKey, []);
 }
 var SUBCOMMANDS = {
 	add: add$1,
@@ -12007,13 +12016,19 @@ function descendants(el) {
 function allElements$1(ws) {
 	return [...ws.model.people, ...ws.model.softwareSystems].flatMap((r) => [r, ...descendants(r)]);
 }
-function summarize(el, parent) {
+/** The ref of the innermost group `id` belongs to, or undefined. */
+function groupOf(ws, id) {
+	const g = innermostGroup(ws, id);
+	return g ? groupRef(ws, g) : void 0;
+}
+function summarize(el, parent, group) {
 	const tech = el.technology;
 	return {
 		id: el.id,
 		type: el.type,
 		name: el.name,
 		...parent ? { parent: parent.id } : {},
+		...group ? { group } : {},
 		...el.description ? { description: el.description } : {},
 		...tech ? { technology: tech } : {},
 		...(el.type === "person" || el.type === "softwareSystem") && el.location === "External" ? { external: true } : {},
@@ -12043,7 +12058,7 @@ var list = {
 		const parentRef = flag(args, "parent");
 		const parent = parentRef === void 0 ? void 0 : resolveElement(ws, parentRef);
 		const parents = parentMap(ws);
-		return result("list", file, { elements: (parent ? children(parent) : allElements$1(ws)).filter((el) => type === void 0 || el.type === type).map((el) => summarize(el, parents.get(el.id))) });
+		return result("list", file, { elements: (parent ? children(parent) : allElements$1(ws)).filter((el) => type === void 0 || el.type === type).map((el) => summarize(el, parents.get(el.id), groupOf(ws, el.id))) });
 	}
 };
 var show = {
@@ -12080,6 +12095,7 @@ var show = {
 			owner: el.owner ?? null,
 			location: location ?? null,
 			parent: parent?.id ?? null,
+			group: groupOf(ws, el.id) ?? null,
 			children: children(el).map((c) => c.id),
 			incoming: ws.model.relationships.filter((r) => r.destinationId === el.id).map(rel),
 			outgoing: ws.model.relationships.filter((r) => r.sourceId === el.id).map(rel),
@@ -14309,6 +14325,7 @@ var COMMANDS = [
 	...readCommands,
 	...elementCommands,
 	...relationshipCommands,
+	...groupCommands,
 	...docsCommands,
 	...viewCommands,
 	...dynamicCommands,
