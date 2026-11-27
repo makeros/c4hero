@@ -1,7 +1,7 @@
 ---
 title: "Tell plugin users how to view their diagrams"
 id: "017"
-status: in-progress
+status: completed
 priority: medium
 type: docs
 tags: ["plugin", "docs"]
@@ -19,6 +19,7 @@ verify:
     check: "The section covers app.c4hero.com and the local dev server, with browser requirements"
   - type: assert
     check: "c4hero-modeling tells the agent to point the user to it after changing views"
+completed_at: 2026-11-27
 ---
 
 # Tell plugin users how to view their diagrams
