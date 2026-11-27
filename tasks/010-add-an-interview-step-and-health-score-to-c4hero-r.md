@@ -40,10 +40,10 @@ Out of scope: writing descriptions with AI without the user's confirmation.
 
 ## Tasks
 
-- [ ] Read `health` from `check` at the start and the end
-- [ ] Add the interview step with suggested answers
-- [ ] Apply answers in one plan
-- [ ] Try it on a model with gaps
+- [x] Read `health` from `check` at the start and the end
+- [x] Add the interview step with suggested answers
+- [x] Apply answers in one plan
+- [x] Try it on a model with gaps
 
 ## Notes
 
