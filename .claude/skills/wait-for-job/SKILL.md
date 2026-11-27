@@ -1,6 +1,6 @@
 ---
 name: wait-for-job
-description: "Waits for jobs for one owner: checks tasks/ every 3 minutes for a pending taskmd task whose owner is exactly the given name, starts implement-task with that task's id, and once the implementer is briefed goes back to waiting for the next one, until told to stop. Invoked only directly with /wait-for-job <owner>."
+description: "Waits for jobs for one owner: checks tasks/ every 3 minutes for a pending taskmd task whose owner is exactly the given name, commits that task's file, starts implement-task with that task's id, and once the implementer is briefed goes back to waiting for the next one, until told to stop. Invoked only directly with /wait-for-job <owner>."
 argument-hint: "<owner>"
 disable-model-invocation: true
 ---
@@ -10,7 +10,7 @@ disable-model-invocation: true
 Owner: `$ARGUMENTS`
 
 Waits until the backlog holds a `pending` task whose `owner` field equals the owner
-exactly, then hands that task to the `implement-task` skill. As soon as `implement-task`
+exactly, commits that task's file, then hands the task to the `implement-task` skill. As soon as `implement-task`
 has started and briefed the implementer, it waits again for the next task. It keeps going
 until the user asks it to stop or a step fails. Implementers it started keep running in
 their own panes, so several tasks can be in progress at once.
@@ -22,8 +22,9 @@ their own panes, so several tasks can be in progress at once.
 | MUST | Match the owner exactly and case-sensitively: the whole argument, spaces included, no trimming, no partial match. |
 | MUST | Poll with the bundled script in one background Bash command. Never poll with repeated tool calls, `sleep` in the foreground, or a cron. |
 | MUST | Keep at most one wait running. Before starting one, check that no earlier wait is still running. |
+| MUST | Just before invoking `implement-task`, commit the found task's file if it has uncommitted changes: that one file only, as step 4 says. |
 | MUST | Pass the found id to `implement-task` unchanged, and let that skill do every check and step. |
-| NEVER | Change a task's status, owner or any other field while waiting. |
+| NEVER | Change a task's status, owner or any other field while waiting. Committing the file as found is not a change. |
 
 ## Procedure
 
@@ -50,8 +51,25 @@ for the next. Then end the turn. Do not read the output file while it runs.
 
 **Step 4. When the background command exits**, you are re-invoked:
 - Exit 0: its stdout is the task id. Say which task was found
-  (`taskmd get <id>` gives the title), then invoke the `implement-task` skill with the
-  id as its argument and follow it.
+  (`taskmd get <id> --format json` gives the title and `file_path`).
+  Then commit the task's file, `tasks/<file_path>`, in `ROOT`:
+  ```bash
+  F="tasks/<file_path>"
+  if [ "$(git -C "$ROOT" branch --show-current)" = main ] &&
+     [ -n "$(git -C "$ROOT" status --porcelain -- "$F")" ]; then
+    git -C "$ROOT" add -- "$F" &&
+      git -C "$ROOT" commit -m "chore(tasks): commit <id> before implementing it" -- "$F"
+  fi
+  ```
+  The worktree is checked out from the `main` commit, so an owner or status set only in
+  the working tree would be missing from the implementer's copy, and the uncommitted file
+  would block the implementer's fast-forward of `main`. The pathspec commits this file
+  only and leaves any other staged or modified file alone. Nothing to commit, or `ROOT`
+  not on `main` (implement-task's start-point check stops on that): go on without a
+  commit. If `git add` or `git commit` fails, show the error, say the waiting has
+  stopped, and stop.
+
+  Then invoke the `implement-task` skill with the id as its argument and follow it.
   - If it reaches its step 6 (the implementer took the brief, or is blocked on a question
     in its own pane), give its hand-over report and go back to step 3. This new wait is
     not polling the implementer, so it does not break implement-task's "do not wait on
