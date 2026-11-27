@@ -40,9 +40,9 @@ Out of scope: automating releases.
 ## Tasks
 
 - [x] Write `plugins/c4hero/CHANGELOG.md` from the app changelog and git history
-- [ ] Document the release steps
+- [x] Document the release steps
 - [x] Extend `check-plugin-version.mjs`
-- [ ] Link the changelog from the plugin README
+- [x] Link the changelog from the plugin README
 
 ## Notes
 

@@ -72,6 +72,10 @@ Every command prints JSON (`--pretty` for humans). `c4hero help` lists all comma
 - Deployment environments cannot be removed through the CLI.
 - Large views can produce very large SVG exports.
 
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each plugin version. To release a version, follow [Releasing the Claude Code Plugin](../../CONTRIBUTING.md#releasing-the-claude-code-plugin).
+
 ## License
 
 Apache-2.0

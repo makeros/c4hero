@@ -146,6 +146,25 @@ docs: clarify local development setup
 chore: update test dependencies
 ```
 
+## Releasing the Claude Code Plugin
+
+Release a new plugin version in the same pull request as any change to files
+under `plugins/c4hero/`. Claude Code only updates an installed plugin when its
+version changes.
+
+1. Run `npm run build:plugin` and commit any change it makes under
+   `plugins/c4hero/bin/` (the CLI bundle) and `plugins/c4hero/viewer/` (the
+   export viewer). CI fails when the committed copies are stale.
+2. Bump `version` in `plugins/c4hero/.claude-plugin/plugin.json` and the
+   `c4hero` entry in `.claude-plugin/marketplace.json` to the same value,
+   following [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+3. Add a `## [<version>] - <YYYY-MM-DD>` section at the top of
+   [`plugins/c4hero/CHANGELOG.md`](plugins/c4hero/CHANGELOG.md) that says what
+   changed for plugin users. Record changes to the app in
+   [`CHANGELOG.md`](CHANGELOG.md) as usual.
+4. Run `node scripts/check-plugin-version.mjs`. It fails when the two versions
+   differ or the changelog has no section for the version; CI runs it too.
+
 ## Reporting Bugs and Proposing Changes
 
 When opening an issue or pull request, include:
