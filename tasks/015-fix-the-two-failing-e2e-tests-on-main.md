@@ -1,7 +1,7 @@
 ---
 title: "Fix the two failing e2e tests on main"
 id: "015"
-status: in-progress
+status: completed
 priority: high
 type: bug
 tags: ["ci", "app", "e2e"]
@@ -19,6 +19,7 @@ verify:
     check: "The e2e job passes on main in CI"
   - type: assert
     check: "Notes record the cause of each failure"
+completed_at: 2026-11-27
 ---
 
 # Fix the two failing e2e tests on main
