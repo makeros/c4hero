@@ -44,7 +44,7 @@ Out of scope: component-level traces; parallel step groups.
 - [x] Write `plugins/c4hero/commands/trace.md`
 - [x] Define how to find entry points and follow calls across deployables
 - [x] Generate the plan (addView, addStep, updateView) and apply on approval
-- [ ] Try it on a sample repository and export the result
+- [x] Try it on a sample repository and export the result
 
 ## Notes
 
