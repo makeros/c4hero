@@ -32,7 +32,7 @@ export interface ExportDeps {
   timeoutMs: number
 }
 
-const defaultDeps: ExportDeps = {
+export const defaultExportDeps: ExportDeps = {
   candidates: () => listCandidates(process.platform, systemProbe()),
   launch: launchBrowser,
   openPage,
@@ -364,4 +364,4 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
   }
 }
 
-export const exportCommands: CommandModule[] = [createExportCommand(defaultDeps)]
+export const exportCommands: CommandModule[] = [createExportCommand(defaultExportDeps)]

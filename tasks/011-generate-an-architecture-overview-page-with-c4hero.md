@@ -42,8 +42,8 @@ Out of scope: hosting or publishing the page; HTML output.
 ## Tasks
 
 - [ ] Write `plugins/c4hero/commands/docs.md`
-- [ ] Export all views with the batch export
-- [ ] Generate the page deterministically from the model with a new `c4hero overview` CLI command, re-exporting only when the model changed
+- [x] Export all views with the batch export
+- [x] Generate the page deterministically from the model with a new `c4hero overview` CLI command, re-exporting only when the model changed
 - [ ] Link it with `link-doc` and check
 - [ ] Docs (CLI reference, skill, README, CHANGELOG), version bump and bundle rebuild
 
