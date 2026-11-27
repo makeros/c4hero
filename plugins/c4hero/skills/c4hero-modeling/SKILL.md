@@ -195,6 +195,11 @@ For several views use one call, not a loop: `export --all` or
 each in one browser session. `data.exported` lists the files, `data.failed`
 the views that failed; any failure exits 2 but the other files are written.
 
+For an architecture page next to the code use `overview [--dir <dir>]`
+(or `/c4hero:docs`): it writes `<dir>/README.md` with every view's image and
+element table, and re-exports only when the model changed, so a rerun leaves
+no diff.
+
 ## Known limitations
 
 - Removing a deployment environment is not supported (`deploy remove` removes

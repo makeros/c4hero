@@ -14,7 +14,7 @@ Invoke as `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs" <command> ...` (abbreviat
 - Document commands: link-doc, unlink-doc
 - View commands: view, style, step
 - Deployment: deploy
-- Export: export
+- Export: export, overview
 - Utility: version, help
 
 ## Output and errors
@@ -204,6 +204,14 @@ One view: data `{ view, format, out, bytes, browser: { name, source } }`; defaul
 Several views: one browser launch and one page render every view, each to `<out-dir>/<viewKey>.<format>` (`--out-dir` defaults to the `.dsl` file's directory, is created if missing, and has the same root and hidden-segment rules; `--out` is `USAGE` here). Data `{ format, outDir, exported: [{ view, out, bytes }], failed: [{ view, reason }], browser }`. A view that fails (for example one with no elements) is listed in `failed` and the others still render. If any view failed the result is `ok: false` with `error.code: VALIDATION` (exit 2), `error.candidates` as `<view>: <reason>`, and `data` still listing the files written. The time budget is 60s per view.
 
 `--temp` (one view or several) writes to a new `c4hero-export-*` directory under the OS temp directory instead, so nothing lands in the repository; `out` and `outDir` give its path. The directory is created after every check passes and removed again if no view was written. It cannot be combined with `--out` or `--out-dir` (`USAGE`).
+
+### overview
+`c4hero overview [--dir <dir, default docs/architecture>] [--format png|svg, default png] [--theme light|dark]`
+Writes `<dir>/README.md` and `<dir>/images/<viewKey>.<format>`: one `## <view title>` section per view (in `views` order) with its image and a table of the view's elements (Element, Type, Technology, Description, Owner, Status, Documents; documents link relative to the page, the page itself is left out). Does not modify the workspace. `--dir` is relative to the working directory (the default to the project root), must stay inside the project root and contain no hidden segment.
+
+The generated block sits between `<!-- c4hero:overview fingerprint=<sha256> -->` and `<!-- /c4hero:overview -->`; text outside it is kept, a new file gets an H1 above it, and an existing file without the block gets it appended (with a warning). The fingerprint covers the CLI version, the export viewer build, `--format`, `--theme`, the `.dsl` and the sidecar. Views are exported (one browser session, as `export --views`) only when the fingerprint changed or their image is missing, so a rerun on an unchanged model writes nothing: exports are not byte-stable and are not repeated. Link the page (`link-doc`) before running `overview`, since the link changes the sidecar and the diagrams show a document indicator. A view that fails to render gets a "could not be rendered" line instead of an image and a warning; images of removed or failed views that the page referenced are deleted. A warning names the `link-doc` call when no element links the page. No browser or viewer: exit 4 and no page is written.
+
+Data: `{ page, pagePath, written, fingerprint, reused, views: [{ key, title, image, rendered: exported|reused|failed, reason? }], removedImages[], browser }`. `image` and `removedImages` are project-root-relative; `browser` is `null` when nothing was exported.
 
 ## Utility
 

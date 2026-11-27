@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.13.0: `/c4hero:docs` writes an architecture
+  overview page.** It writes `docs/architecture/README.md` (or the directory
+  you give) with one section per view: the exported diagram and a table of
+  the view's elements with technology, description, owner, status and links
+  to their documents. The page is linked to the main software system with
+  `link-doc`. Running it again updates the page in place, keeps text outside
+  the generated block, and re-exports diagrams only when the model changed,
+  so an unchanged model leaves no diff. The new `c4hero overview` CLI command
+  does the work.
+
 - **Claude Code plugin 0.12.0: `/c4hero:drift`.** Checks what the current
   branch changed against the model, without scanning the whole repository.
   It reads `git diff <base>...HEAD` (default `origin/main`), skips

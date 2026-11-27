@@ -72,15 +72,18 @@ function readExisting(page: string): ExistingPage | null {
   }
 }
 
-/** Changes whenever a re-export could render differently: the CLI (and its
- *  bundled viewer) version, the export options and the workspace files. */
-function fingerprintOf(file: string, format: string, theme: string): string {
+/** Changes whenever a re-export could render differently: the CLI version,
+ *  the export viewer build (its index.html names content-hashed assets), the
+ *  export options and the workspace files. */
+function fingerprintOf(file: string, viewerDir: string, format: string, theme: string): string {
   const sidecar = path.join(path.dirname(file), sidecarName(path.basename(file)))
+  const viewerIndex = path.join(viewerDir, 'index.html')
   const hash = createHash('sha256')
   for (const part of [VERSION, format, theme]) hash.update(`${part}\0`)
-  hash.update(readFileSync(file))
-  hash.update('\0')
-  if (existsSync(sidecar)) hash.update(readFileSync(sidecar))
+  for (const part of [viewerIndex, file, sidecar]) {
+    if (existsSync(part)) hash.update(readFileSync(part))
+    hash.update('\0')
+  }
   return hash.digest('hex')
 }
 
@@ -218,7 +221,7 @@ export function createOverviewCommand(deps: ExportDeps): CommandModule {
       const page = path.join(dir, PAGE)
       const imagesDir = path.join(dir, IMAGES)
       const existing = readExisting(page)
-      const fingerprint = fingerprintOf(file, format, theme)
+      const fingerprint = fingerprintOf(file, deps.viewerDir(), format, theme)
       const reuse = existing?.fingerprint === fingerprint
       const imageOf = (key: string) => path.join(imagesDir, `${key}.${format}`)
       const stale = views.map((v) => v.key).filter((k) => !reuse || !existsSync(imageOf(k)))

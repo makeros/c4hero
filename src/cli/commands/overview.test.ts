@@ -127,6 +127,14 @@ describe('overview command', () => {
     expect(readPage()).toContain('Changed description')
   })
 
+  it('re-exports every view when the export viewer was rebuilt', async () => {
+    await run(fakes().deps)
+    writeFileSync(path.join(viewer, 'index.html'), '<!doctype html><script src="assets/index-new.js"></script>')
+    const f = fakes()
+    await run(f.deps)
+    expect(f.rendered).toEqual(keys)
+  })
+
   it('re-exports only a view whose image is missing', async () => {
     await run(fakes().deps)
     rmSync(path.join(dir, 'docs/architecture/images', `${keys[1]}.png`))
