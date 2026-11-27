@@ -40,9 +40,9 @@ Out of scope: zip packaging; new export formats.
 
 ## Tasks
 
-- [ ] Add `--all`, `--views` and `--out-dir` and validate them against `--out`
-- [ ] Render several views in one browser and page session
-- [ ] Report per-view results and keep exit code semantics clear for partial failures
+- [x] Add `--all`, `--views` and `--out-dir` and validate them against `--out`
+- [x] Render several views in one browser and page session
+- [x] Report per-view results and keep exit code semantics clear for partial failures
 - [ ] Tests, CLI reference and `/c4hero:export`, then rebuild the bundle
 
 ## Notes

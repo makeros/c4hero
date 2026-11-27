@@ -6,7 +6,7 @@ export interface ParsedArgs {
 }
 
 // Flags that never take a value, so `--dry-run foo` leaves `foo` positional.
-const BOOLEAN_FLAGS = new Set(['pretty', 'dry-run', 'force', 'fast', 'external', 'create', 'help', 'response', 'overwrite'])
+const BOOLEAN_FLAGS = new Set(['pretty', 'dry-run', 'force', 'fast', 'external', 'create', 'help', 'response', 'overwrite', 'all'])
 
 /** Splits argv into a subcommand, positionals and flags. Repeated flags accumulate in order. */
 export function parseArgs(argv: string[]): ParsedArgs {
