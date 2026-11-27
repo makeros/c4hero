@@ -1,7 +1,7 @@
 ---
 title: "Export several views in one CLI call"
 id: "002"
-status: in-progress
+status: completed
 priority: medium
 type: feature
 tags: ["plugin", "cli", "export"]
@@ -19,6 +19,7 @@ verify:
     check: "`export --all --format png --out-dir out` on the bigBank template writes one PNG per view key from `c4hero views`"
   - type: assert
     check: "`data` lists every file with its size, and any per-view error without failing the others"
+completed_at: 2026-11-27
 ---
 
 # Export several views in one CLI call
