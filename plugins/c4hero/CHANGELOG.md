@@ -8,6 +8,49 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 The version is the one in `.claude-plugin/plugin.json`; Claude Code updates an
 installed copy when it changes.
 
+## [0.12.0] - 2026-11-27
+
+### Added
+
+- `/c4hero:drift` checks what the current branch changed against the model
+  without scanning the whole repository. It reads `git diff <base>...HEAD`
+  (default `origin/main`), skips documentation, tests and lockfiles, and looks
+  for new deployables, data-store, queue and external API clients, removed
+  services and changed protocols. It reports each drift item with the
+  `path:line` that shows it, or "No drift", writes a plan that
+  `c4hero apply --dry-run` accepts, and applies it only on approval, with
+  removals confirmed separately.
+
+## [0.11.0] - 2026-11-27
+
+### Added
+
+- `c4hero group add|update|remove` creates, renames, nests and removes groups
+  and changes their members, and `c4hero groups` lists them. Plans take
+  `addGroup`, `updateGroup` and `deleteGroup`. Groups are addressed by name or
+  by their `Outer/Inner` path. Adding an element to a group moves it out of any
+  unrelated group, and a group holds one level of elements.
+- `c4hero list` and `c4hero show` report the group an element belongs to.
+
+## [0.10.0] - 2026-11-27
+
+### Added
+
+- `check`, `list`, `show`, `views`, `graph` and `export` resolve local
+  `!include <file|directory>` relative to the including file, so a workspace
+  split across files reads and validates as one. An error in an included file
+  names that file and its own line. Remote (URL) includes are not resolved.
+- `check --file` on an included file checks the workspace that includes it,
+  and discovery without `--file` picks the root file instead of failing with
+  `MULTIPLE_WORKSPACES`.
+
+### Changed
+
+- The post-edit and Stop hooks validate workspaces that use `!include` instead
+  of skipping them.
+- Mutating commands refuse workspaces that use `!include` with `LOSSY_FILE`
+  even with `--force`, because the CLI never writes into included files.
+
 ## [0.9.0] - 2026-11-27
 
 ### Added
