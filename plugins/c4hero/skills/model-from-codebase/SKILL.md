@@ -35,8 +35,10 @@ Read, in this order, whatever exists (Glob/Grep, do not read whole trees):
 | `.env.example`, config files | External endpoints and third-party APIs (Stripe, SendGrid, Auth0, ...) |
 
 Existing model: if a workspace exists (`<c4hero> list`, `<c4hero> graph`, `<c4hero> views`), this is
-update mode (Step 6). If none exists, run `<c4hero> init --template blank --name "<Product>"`
-after confirmation.
+update mode (Step 6). If none exists (`list` fails with `NOT_FOUND`), this is create mode:
+confirm the product name and the `.dsl` location with the user, then, after the proposal is
+confirmed, run `<c4hero> init --template blank --name "<Product>" --file <location>`. The
+plugin's `/c4hero:bootstrap` command runs create mode end to end.
 
 ## Step 2: Map to C4
 

@@ -18,7 +18,7 @@ Rules:
 
 ## 1. Read the model
 
-Run `c4hero list --pretty`, `c4hero graph` and `c4hero views --pretty`. If there is no workspace, stop and suggest `/c4hero:sync-from-code` (or the `model-from-codebase` skill) first. Note each container's technology: it tells you which code belongs to which element. If a dynamic view for this scenario already exists, ask whether to replace it (destructive: `c4hero view remove <key>`, confirmed separately) or write a new key.
+Run `c4hero list --pretty`, `c4hero graph` and `c4hero views --pretty`. If there is no workspace, stop and suggest `/c4hero:bootstrap` first. Note each container's technology: it tells you which code belongs to which element. If a dynamic view for this scenario already exists, ask whether to replace it (destructive: `c4hero view remove <key>`, confirmed separately) or write a new key.
 
 ## 2. Find the entry point
 
