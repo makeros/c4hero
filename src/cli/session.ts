@@ -10,7 +10,9 @@ import { parseWorkspaceDocument } from '@/lib/workspaceDocument'
 import { useWorkspaceStore, type WorkspaceState } from '@/store/workspace'
 import { allViewsOf, forEachElementHelper } from '@/store/workspace-helpers'
 import { unifiedDiff } from './diff'
-import { CliFailure, LossyFileError, ParseFailedError } from './errors'
+import { projectRootFor } from './discover'
+import { CliFailure, IncludeRefusedError, LossyFileError, ParseFailedError, type ParseErrorDetail } from './errors'
+import { expandIncludes, includeDirectives, type IncludeProblem } from './includes'
 import { describeFinding, findLossyConstructs } from './lossyGuard'
 import { defaultViewKey } from './viewKeys'
 
@@ -29,6 +31,12 @@ export interface SaveResult {
  *  invocation opens one, mutates it through `actions()`, and saves once. */
 export interface Session {
   file: string
+  /** The DSL text the workspace was parsed from: the file itself, or for a
+   *  read-only session the file with its `!include`s inlined. */
+  source: string
+  /** Every file the workspace was read from (the workspace file first) and
+   *  the non-fatal include problems (remote includes). */
+  includes: { files: string[]; warnings: IncludeProblem[] }
   workspace(): Workspace
   actions(): WorkspaceState
   /** Record that element `oldId` is now `newId` (after `renameElementId`).
@@ -52,24 +60,45 @@ export interface Session {
 /** Loads `file` the way the app opens a .dsl (parseWorkspaceDocument with the
  *  sibling sidecar, then `loadWorkspace`). Throws ParseFailedError on parse
  *  errors, and LossyFileError when a rewrite would drop content unless
- *  `force`. Read-only commands pass `force: true`, since they never write. */
-export function openSession(file: string, opts: { force: boolean }): Session {
+ *  `force`. Read-only commands pass `readOnly` (and `force`, since they never
+ *  write): only they resolve `!include`, and their session cannot `save`. A
+ *  writable session refuses a file with `!include` even with `force`. */
+export function openSession(file: string, opts: { force: boolean; readOnly?: boolean }): Session {
   const dslPath = path.resolve(file)
   if (!existsSync(dslPath)) throw new CliFailure('NOT_FOUND', `Workspace file not found: ${dslPath}`)
   const sidecarPath = path.join(path.dirname(dslPath), sidecarName(path.basename(dslPath)))
 
   const content = readFileSync(dslPath, 'utf8')
+  let source = content
+  let includes: Session['includes'] = { files: [dslPath], warnings: [] }
+  const includeErrors: ParseErrorDetail[] = []
+  let locate = (line: number): Pick<ParseErrorDetail, 'line' | 'file'> => ({ line })
+  if (opts.readOnly) {
+    const expanded = expandIncludes(dslPath, projectRootFor(dslPath))
+    const rel = (f: string) => (f === dslPath ? undefined : path.relative(path.dirname(dslPath), f))
+    source = expanded.content
+    includes = { files: expanded.files, warnings: expanded.problems.filter((p) => p.severity === 'warning') }
+    for (const p of expanded.problems.filter((x) => x.severity === 'error')) {
+      includeErrors.push({ kind: 'include', line: p.line, message: p.message, ...optionalFile(rel(p.file)) })
+    }
+    locate = (line) => {
+      const at = expanded.lines[line - 1]
+      return at ? { line: at.line, ...optionalFile(rel(at.file)) } : { line }
+    }
+  } else {
+    const found = includeDirectives(content)
+    if (found.length > 0) throw new IncludeRefusedError(found.map((d) => `line ${d.line}: directive \`!include ${d.target}\``))
+  }
+
   const sidecarJson = existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : undefined
   const { workspace, errors } = parseWorkspaceDocument({
-    content,
+    content: source,
     fallbackName: path.basename(dslPath, path.extname(dslPath)),
     sidecarJson,
   })
-  if (errors.length > 0) {
-    throw new ParseFailedError(
-      `${dslPath} has ${errors.length} parse error(s)`,
-      errors.map((e) => `line ${e.line}: ${e.message}`),
-    )
+  if (errors.length > 0 || includeErrors.length > 0) {
+    const all = [...includeErrors, ...errors.map((e): ParseErrorDetail => ({ kind: 'parse', message: e.message, ...locate(e.line) }))]
+    throw new ParseFailedError(`${dslPath} has ${all.length} parse error(s)`, all)
   }
   if (!opts.force) {
     const findings = findLossyConstructs(content)
@@ -103,6 +132,8 @@ export function openSession(file: string, opts: { force: boolean }): Session {
 
   return {
     file: dslPath,
+    source,
+    includes,
     workspace() {
       const ws = useWorkspaceStore.getState().workspace
       if (!ws) throw new Error('No workspace loaded')
@@ -123,6 +154,7 @@ export function openSession(file: string, opts: { force: boolean }): Session {
       renameAutoViews()
     },
     save({ dryRun }) {
+      if (opts.readOnly) throw new Error('save() called on a read-only session')
       const renamedViews = { ...renameAutoViews() }
       const ws = this.workspace()
       const nextDsl = serializeDSL(ws)
@@ -153,6 +185,10 @@ export function openSession(file: string, opts: { force: boolean }): Session {
       return result
     },
   }
+}
+
+function optionalFile(file: string | undefined): { file?: string } {
+  return file === undefined ? {} : { file }
 }
 
 function tally(ws: Workspace): { elements: number; relationships: number; views: number } {

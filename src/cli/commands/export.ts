@@ -235,7 +235,7 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
       }
 
       const file = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
-      const session = openSession(file, { force: true })
+      const session = openSession(file, { force: true, readOnly: true })
       const ws = session.workspace()
       const allKeys = allViewsOf(ws).map((v) => v.key)
       const keys = mode.kind === 'single' ? [mode.view] : mode.views === 'all' ? allKeys : mode.views
@@ -297,7 +297,7 @@ export function createExportCommand(deps: ExportDeps): CommandModule {
 
       const sidecarPath = path.join(path.dirname(session.file), sidecarName(path.basename(session.file)))
       const input = {
-        dsl: readFileSync(session.file, 'utf8'),
+        dsl: session.source,
         sidecar: existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : null,
         name: path.basename(session.file, path.extname(session.file)),
       }

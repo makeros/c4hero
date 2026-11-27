@@ -12,7 +12,7 @@ const ELEMENT_TYPES = ['person', 'softwareSystem', 'container', 'component'] as 
 
 function load(args: ParsedArgs, ctx: CommandContext): { file: string; ws: Workspace } {
   const file = discoverWorkspace({ file: flag(args, 'file'), cwd: ctx.cwd })
-  return { file, ws: openSession(file, { force: true }).workspace() }
+  return { file, ws: openSession(file, { force: true, readOnly: true }).workspace() }
 }
 
 function children(el: ModelElement): ModelElement[] {

@@ -176,7 +176,7 @@ const check: CommandModule = {
 
     let ws: Workspace
     try {
-      ws = openSession(file, { force: true }).workspace()
+      ws = openSession(file, { force: true, readOnly: true }).workspace()
     } catch (err) {
       if (!(err instanceof ParseFailedError)) throw err
       data.errors.push(...(err.candidates ?? []).map(parseFinding))
