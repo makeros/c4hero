@@ -42,7 +42,7 @@ Out of scope: component-level modelling; deployment views (separate task).
 - [x] Write `plugins/c4hero/commands/bootstrap.md`
 - [x] Point `sync-from-code` at it when no workspace exists
 - [x] List it in the plugin README and root README
-- [ ] Try it on a sample repository
+- [x] Try it on a sample repository
 
 ## Notes
 
