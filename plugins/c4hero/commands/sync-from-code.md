@@ -4,7 +4,7 @@ argument-hint: "[path-or-focus]"
 allowed-tools: Bash(node *c4hero.mjs*), Read, Glob, Grep, Write
 ---
 
-Bring the c4hero model in line with the code. Use the `model-from-codebase` skill in update mode: read the existing model first, then propose only additions, changes and removals, never a rebuild.
+Bring the c4hero model in line with the code. To check only what the current branch changed, use `/c4hero:drift` instead. Use the `model-from-codebase` skill in update mode: read the existing model first, then propose only additions, changes and removals, never a rebuild.
 
 The CLI is `node "${CLAUDE_PLUGIN_ROOT}/bin/c4hero.mjs"`; below it is written `c4hero`.
 

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.12.0: `/c4hero:drift`.** Checks what the current
+  branch changed against the model, without scanning the whole repository.
+  It reads `git diff <base>...HEAD` (default `origin/main`), skips
+  documentation, tests and lockfiles, and reads the changed code, manifests,
+  config and infrastructure files for new deployables, data-store, queue and
+  external API clients, removed services and changed protocols. It reports
+  each drift item with the `path:line` that shows it, or "No drift", writes a
+  plan that `c4hero apply --dry-run` accepts, and applies it only on
+  approval, with removals confirmed separately.
+
 - **Claude Code plugin 0.11.0: groups in the CLI and in `apply` plans.**
   `c4hero group add|update|remove` creates, renames, nests and removes
   groups and changes their members, and `c4hero groups` lists them. Plans
