@@ -1,7 +1,7 @@
 ---
 title: "Check .dsl files changed through Bash before Claude stops"
 id: "013"
-status: in-progress
+status: completed
 priority: high
 type: improvement
 tags: ["plugin", "hook"]
@@ -16,6 +16,7 @@ verify:
     check: "Breaking a .dsl file with sed through Bash makes the Stop hook return the check errors"
   - type: assert
     check: "With no modified .dsl files the hook exits 0 with no output in under 200 ms"
+completed_at: 2026-11-27
 ---
 
 # Check .dsl files changed through Bash before Claude stops
