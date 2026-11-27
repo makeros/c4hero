@@ -34,6 +34,9 @@ import { createMicroservicesTemplate } from '@/lib/templates/microservices'
 import { createMonolithTemplate } from '@/lib/templates/monolith'
 import { createEventDrivenTemplate } from '@/lib/templates/eventDriven'
 import type { Workspace } from '@/types/model'
+import { createBlankWorkspace } from '@/lib/templates'
+import { apply } from '@/cli/commands/apply'
+import { parseArgs } from '@/cli/args'
 
 const CLI = process.env.STRUCTURIZR_CLI ?? join(process.cwd(), '.structurizr-cli', 'structurizr.sh')
 const CLI_AVAILABLE = existsSync(CLI)
@@ -461,6 +464,49 @@ workspace "Grouped" {
 `)
         expect(errors).toEqual([])
         expect(validate(serializeDSL(workspace))).toBeNull()
+    })
+
+    it('groups added by a c4hero apply plan reach the real parser with the same members', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'c4hero-conformance-groups-'))
+        try {
+            const file = join(dir, 'workspace.dsl')
+            writeFileSync(file, serializeDSL(createBlankWorkspace()))
+            const plan = join(dir, 'plan.json')
+            writeFileSync(plan, JSON.stringify({
+                operations: [
+                    { op: 'addPerson', ref: 'u', name: 'Shopper' },
+                    { op: 'addSoftwareSystem', ref: 'shop', name: 'Shop' },
+                    { op: 'addSoftwareSystem', ref: 'pay', name: 'Payments' },
+                    { op: 'addContainer', ref: 'web', parent: 'shop', name: 'Web' },
+                    { op: 'addContainer', ref: 'db', parent: 'shop', name: 'DB' },
+                    { op: 'addGroup', ref: 'zone', name: 'Zone', members: ['u'] },
+                    { op: 'addGroup', name: 'Team', parent: 'zone', members: ['shop', 'pay'] },
+                    { op: 'addGroup', ref: 'apps', name: 'Apps', members: ['web'] },
+                    { op: 'addGroup', name: 'Frontend', parent: 'apps', members: ['web'] },
+                ],
+            }))
+            const res = await apply.run(parseArgs(['apply', '--plan', plan, '--file', file]), { cwd: dir })
+            expect((res.data as { ops: { status: string }[] }).ops.every(o => o.status === 'applied')).toBe(true)
+            const dsl = readFileSync(file, 'utf8')
+            expect(validate(dsl)).toBeNull()
+
+            const m = exportModel(dsl).model as {
+                people: { name: string; group?: string }[]
+                softwareSystems: { name: string; group?: string; containers?: { name: string; group?: string }[] }[]
+            }
+            const groupOf = (name: string) => [
+                ...m.people,
+                ...m.softwareSystems,
+                ...m.softwareSystems.flatMap(s => s.containers ?? []),
+            ].find(e => e.name === name)?.group
+            expect(groupOf('Shopper')).toBe('Zone')
+            expect(groupOf('Shop')).toBe('Zone/Team')
+            expect(groupOf('Payments')).toBe('Zone/Team')
+            expect(groupOf('Web')).toBe('Apps/Frontend')
+            expect(groupOf('DB')).toBeUndefined()
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
     })
 
     // Validation is not enough: "X:\\" validates fine and stores a corrupted

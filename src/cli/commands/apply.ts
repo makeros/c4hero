@@ -18,6 +18,7 @@ import { resolveRelationship } from '../resolve'
 import { openSession, type Session } from '../session'
 import { addInfrastructure, addInstance, addEnvironment, addNode } from './deployment'
 import { addStep } from './dynamic'
+import { addGroup, deleteGroup, groupPath, groupRef, updateGroup, type GroupRefs } from './groups'
 import { takenIds } from './shared'
 import { MUTATING_BOOLEANS, type CommandContext, type CommandModule } from './types'
 import { addView, setElementStyle, setRelationshipStyle, updateView } from './views'
@@ -117,6 +118,17 @@ export const PLAN_OPS: Record<string, OpSpec> = {
     fields: { ref: 'string', id: 'string', node: 'string', of: 'string', environment: 'string' },
     requires: [['node', 'of']],
   },
+  addGroup: {
+    phase: 'cli',
+    fields: { ref: 'string', name: 'string', members: 'strings', parent: 'string' },
+    requires: [['name']],
+  },
+  updateGroup: {
+    phase: 'cli',
+    fields: { group: 'string', name: 'string', addMembers: 'strings', removeMembers: 'strings', parent: 'string' },
+    requires: [['group']],
+  },
+  deleteGroup: { phase: 'cli', fields: { group: 'string' }, requires: [['group']] },
   setElementStyle: {
     phase: 'cli',
     fields: {
@@ -237,12 +249,24 @@ interface Touched {
   relationships: Set<string>
   views: Set<string>
   styles: Set<string>
+  /** Session ids of groups added or changed; reported by their final ref. */
+  groups: Set<string>
+  /** Paths of removed groups. */
+  removedGroups: string[]
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
 /** Runs one CLI-phase op. `ref` maps plan refs to real ids and view keys. */
-function runCliOp(op: PlanOp, session: Session, ref: (token: unknown) => string | undefined, refs: Record<string, string>, warnings: string[], touched: Touched): void {
+function runCliOp(
+  op: PlanOp,
+  session: Session,
+  ref: (token: unknown) => string | undefined,
+  refs: Record<string, string>,
+  groupRefs: GroupRefs,
+  warnings: string[],
+  touched: Touched,
+): void {
   const findRelationship = () => {
     const target = str(op.id) ?? `${ref(op.source)}->${ref(op.destination)}`
     return resolveRelationship(session.workspace(), target, str(op.match))
@@ -342,6 +366,37 @@ function runCliOp(op: PlanOp, session: Session, ref: (token: unknown) => string 
       touched.elements.add(added.id)
       return
     }
+    case 'addGroup': {
+      const id = addGroup(
+        session,
+        { name: str(op.name)!, members: (op.members as string[] | undefined)?.map((m) => ref(m)!), parent: str(op.parent) },
+        warnings,
+        groupRefs,
+      )
+      if (typeof op.ref === 'string') groupRefs[op.ref] = id
+      touched.groups.add(id)
+      return
+    }
+    case 'updateGroup': {
+      const parent = str(op.parent)
+      const id = updateGroup(
+        session,
+        str(op.group)!,
+        {
+          name: str(op.name),
+          addMembers: (op.addMembers as string[] | undefined)?.map((m) => ref(m)!),
+          removeMembers: (op.removeMembers as string[] | undefined)?.map((m) => ref(m)!),
+          parent: parent === undefined ? undefined : parent === '' ? null : parent,
+        },
+        warnings,
+        groupRefs,
+      )
+      touched.groups.add(id)
+      return
+    }
+    case 'deleteGroup':
+      touched.removedGroups.push(deleteGroup(session, str(op.group)!, groupRefs))
+      return
     case 'setElementStyle': {
       const style: ElementStyle = { tag: str(op.tag)! }
       for (const name of ['background', 'color', 'shape', 'border', 'stroke', 'icon'] as const) {
@@ -448,7 +503,7 @@ export const apply: CommandModule = {
     const createdRels: string[] = []
     const result = applyEditPlan({ operations: modelOps }, editActions(() => session.actions(), created, createdRels), before)
 
-    const touched: Touched = { elements: new Set(), relationships: new Set(), views: new Set(), styles: new Set() }
+    const touched: Touched = { elements: new Set(), relationships: new Set(), views: new Set(), styles: new Set(), groups: new Set(), removedGroups: [] }
     const elementCreates: AppliedOp[] = []
     let relIndex = 0
     for (const a of result.applied) {
@@ -517,13 +572,14 @@ export const apply: CommandModule = {
 
     // Phase 3: everything else, in plan order. A failing op is rolled back and skipped.
     const warnings: string[] = []
+    const groupRefs: GroupRefs = {}
     const ref = (token: unknown) => (typeof token === 'string' ? (refs[token] ?? token) : undefined)
     for (const entry of entries) {
       if (entry.status !== 'applied' || PLAN_OPS[entry.op.op].phase !== 'cli') continue
       const snapshot = session.workspace()
       const opWarnings: string[] = []
       try {
-        runCliOp(entry.op, session, ref, refs, opWarnings, touched)
+        runCliOp(entry.op, session, ref, refs, groupRefs, opWarnings, touched)
         warnings.push(...opWarnings.map((w) => `index ${entry.index} (${entry.op.op}): ${w}`))
       } catch (err) {
         if (!(err instanceof CliFailure)) throw err
@@ -545,6 +601,16 @@ export const apply: CommandModule = {
     if (skipped.length > 0) warnings.unshift(`Skipped ${skipped.length} operation(s): ${describeEntries(skipped)}`)
     if (rejected.length > 0) warnings.unshift(`Rejected ${rejected.length} invalid operation(s): ${describeEntries(rejected)}`)
 
+    // Group refs map to the group's final ref; group ids are not stable across parses.
+    const finalGroups = new Map(final.model.groups.map((g) => [g.id, g]))
+    for (const [r, id] of Object.entries(groupRefs)) {
+      const g = finalGroups.get(id)
+      if (g) refs[r] = groupRef(final, g)
+    }
+    const changedGroups = [
+      ...[...touched.groups].flatMap((id) => (finalGroups.has(id) ? [groupRef(final, finalGroups.get(id)!)] : [])),
+      ...touched.removedGroups.filter((p) => !final.model.groups.some((g) => groupPath(final, g) === p)),
+    ]
     const newViews = allViewsOf(final).map((v) => v.key).filter((k) => !beforeViews.has(k))
     const views = [...new Set([...newViews, ...touched.views])].filter((k) => allViewsOf(final).some((v) => v.key === k))
     return {
@@ -557,6 +623,7 @@ export const apply: CommandModule = {
             views,
             ...(touched.relationships.size > 0 ? { relationships: [...touched.relationships] } : {}),
             ...(touched.styles.size > 0 ? { styles: [...touched.styles] } : {}),
+            ...(changedGroups.length > 0 ? { groups: [...new Set(changedGroups)] } : {}),
           }
         : {},
       data: {

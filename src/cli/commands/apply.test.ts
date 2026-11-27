@@ -231,6 +231,58 @@ describe('apply: views, steps, deployment and styles', () => {
   })
 })
 
+describe('apply: group operations', () => {
+  const groupsOf = (ws: ReturnType<typeof saved>) =>
+    Object.fromEntries(ws.model.groups.map((g) => {
+      const chain = [g.name]
+      for (let p = g.parentId; p; p = ws.model.groups.find((x) => x.id === p)?.parentId) chain.unshift(ws.model.groups.find((x) => x.id === p)!.name)
+      return [chain.join('/'), [...g.elementIds].sort()]
+    }))
+
+  it('adds a nested group of elements created in the same plan; the DSL re-parses with the same members', async () => {
+    writeFileSync(file, serializeDSL(createBlankWorkspace()))
+    const res = await applyPlan([
+      { op: 'addPerson', ref: 'u', name: 'Shopper' },
+      { op: 'addSoftwareSystem', ref: 'shop', name: 'Shop' },
+      { op: 'addSoftwareSystem', ref: 'pay', name: 'Payments' },
+      { op: 'addGroup', ref: 'zone', name: 'Zone', members: ['u'] },
+      { op: 'addGroup', ref: 'team', name: 'Team', parent: 'zone', members: ['shop', 'pay'] },
+    ])
+    expect(res.data.ops.map((o) => o.status)).toEqual(['applied', 'applied', 'applied', 'applied', 'applied'])
+    expect(res.data.refs).toMatchObject({ zone: 'Zone', team: 'Zone/Team' })
+    expect(res.changed?.groups).toEqual(['Zone', 'Zone/Team'])
+    const ws = saved()
+    expect(groupsOf(ws)).toEqual({ Zone: ['payments', 'shop', 'shopper'], 'Zone/Team': ['payments', 'shop'] })
+    // A second save starts from the written file, so it must not trip the lossy guard.
+    const again = await applyPlan([{ op: 'updateGroup', group: 'Team', name: 'Core' }])
+    expect(op(again, 0).status).toBe('applied')
+    expect(groupsOf(saved())).toEqual({ Zone: ['payments', 'shop', 'shopper'], 'Zone/Core': ['payments', 'shop'] })
+  })
+
+  it('updates members and parent, deletes a group, and skips an invalid group op with a rollback', async () => {
+    const res = await applyPlan([
+      { op: 'addGroup', ref: 'data', name: 'Data', members: ['postgres', 'redis'] },
+      { op: 'addGroup', ref: 'svc', name: 'Services', members: ['userService', 'orderService'] },
+      { op: 'updateGroup', group: 'svc', addMembers: ['productService'], removeMembers: ['userService'] },
+      { op: 'addGroup', name: 'Mixed', members: ['customer', 'redis'] },
+      { op: 'addGroup', ref: 'cache', name: 'Cache', parent: 'data', members: ['redis'] },
+      { op: 'updateGroup', group: 'cache', parent: '' },
+      { op: 'deleteGroup', group: 'Services' },
+    ])
+    expect(res.data.ops.map((o) => o.status)).toEqual(['applied', 'applied', 'applied', 'skipped', 'applied', 'applied', 'applied'])
+    expect(op(res, 3).reason).toMatch(/would mix/)
+    expect(res.data.refs).toEqual({ data: 'Data', cache: 'Cache' })
+    expect(res.changed?.groups).toEqual(['Data', 'Cache', 'Services'])
+    expect(groupsOf(saved())).toEqual({ Data: ['postgres'], Cache: ['redis'] })
+  })
+
+  it('validates group op fields', () => {
+    expect(planOpProblem({ op: 'addGroup', members: ['a'] })).toBe('addGroup needs name')
+    expect(planOpProblem({ op: 'updateGroup', group: 'G', addMembers: 'a' })).toBe('updateGroup.addMembers must be an array of strings')
+    expect(planOpProblem({ op: 'deleteGroup', id: 'g' })).toMatch(/^deleteGroup does not take 'id'/)
+  })
+})
+
 describe('planOpProblem', () => {
   it('names unknown fields, wrong types and missing required fields', () => {
     expect(planOpProblem({ op: 'addPerson', ref: 'p', name: 'P', technology: 'x' })).toBe(
