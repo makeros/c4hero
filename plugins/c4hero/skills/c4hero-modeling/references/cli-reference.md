@@ -89,7 +89,7 @@ Values: `status` is `Live`, `Planned`, `Deprecated` or `Removed`; `location` is 
 
 ## Read
 
-- `c4hero list [--type person|softwareSystem|container|component] [--parent <ref>]`: `data.elements[]` of `{ id, type, name, parent?, description, technology?, tags }`.
+- `c4hero list [--type person|softwareSystem|container|component] [--parent <ref>]`: `data.elements[]` of `{ id, type, name, parent?, description?, technology?, external?, status?, owner?, tags }`. Optional fields appear only when set; `external: true` marks an external person or software system.
 - `c4hero show <ref>`: `{ id, type, name, description, technology, tags, properties, url, documents[{path,title}], status, owner, location, parent, children[], incoming[], outgoing[], views[] }`; relationships are `{ id, source, destination, description, technology }`.
 - `c4hero views`: `data.views[]` of `{ key, type, title, scope, elements, relationships, autoLayout, locked, renderAs, sequenceOrder }`. `renderAs` is `diagram` or `sequence` for dynamic views and `null` otherwise; `sequenceOrder` is the lifeline order set with `view update --sequence-order`, else `null`.
 - `c4hero graph [<ref>]`: `{ nodes[{id,type,name,parent}], edges[{id,source,destination,description,technology}] }`; with `<ref>` only that element's neighbourhood.

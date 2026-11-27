@@ -24,6 +24,7 @@ beforeEach(() => {
   target.documents = [{ path: 'docs/a.md', title: 'A' }]
   target.status = 'Live'
   target.owner = 'team-x'
+  doc.model.softwareSystems.find((s) => s.containers.length === 0)!.location = 'External'
   writeFileSync(file, serializeDSL(doc))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -43,6 +44,21 @@ describe('read commands', () => {
     const kids = (await run('list', '--parent', system.id)).data as typeof all
     expect(kids.elements.map((e) => e.id)).toEqual(system.containers.map((c) => c.id))
     expect(kids.elements.every((e) => e.parent === system.id)).toBe(true)
+  })
+
+  it('list shows status, owner and external only when set', async () => {
+    type Row = { id: string; type: string; status?: string; owner?: string; external?: boolean }
+    const { elements } = (await run('list')).data as { elements: Row[] }
+    const target = elements.find((e) => e.id === container.id)!
+    expect(target).toMatchObject({ status: 'Live', owner: 'team-x' })
+    expect(target).not.toHaveProperty('external')
+    const other = elements.find((e) => e.type === 'container' && e.id !== container.id)!
+    expect(other).not.toHaveProperty('status')
+    expect(other).not.toHaveProperty('owner')
+    const systems = elements.filter((e) => e.type === 'softwareSystem')
+    const external = ws.model.softwareSystems.find((s) => s.containers.length === 0)!.id
+    expect(systems.filter((e) => e.external).map((e) => e.id)).toEqual([external])
+    expect(systems.filter((e) => !e.external).every((e) => !('external' in e))).toBe(true)
   })
 
   it('list rejects an unknown type', async () => {
