@@ -89,16 +89,16 @@ Write a plan file and apply it in one atomic save. New elements, views and
 deployment nodes get a temporary `ref` that later operations reference;
 existing ones use their real id or view key.
 
-```json
+```json plan microservices
 { "operations": [
   { "op": "addSoftwareSystem", "ref": "stripe", "name": "Stripe", "external": true },
   { "op": "addContainer", "ref": "billing", "parent": "platform", "name": "Billing Service",
     "description": "Issues invoices", "technology": "Go", "owner": "Team Billing" },
   { "op": "addRelationship", "source": "billing", "destination": "stripe",
     "description": "Charges cards using", "technology": "HTTPS" },
-  { "op": "updateRelationship", "source": "orderService", "destination": "billing",
-    "match": "Calls", "description": "Requests invoices from", "interactionStyle": "Asynchronous" },
-  { "op": "deleteRelationship", "source": "orderService", "destination": "legacyBilling" },
+  { "op": "updateRelationship", "source": "orderService", "destination": "rabbitMQ",
+    "match": "Publishes order events", "interactionStyle": "Asynchronous" },
+  { "op": "deleteRelationship", "source": "userService", "destination": "rabbitMQ" },
   { "op": "addView", "ref": "checkout", "viewType": "dynamic", "scope": "platform", "title": "Checkout" },
   { "op": "addStep", "view": "checkout", "from": "orderService", "to": "billing", "description": "Requests an invoice" },
   { "op": "addStep", "view": "checkout", "from": "billing", "to": "stripe", "description": "Charges the card" },

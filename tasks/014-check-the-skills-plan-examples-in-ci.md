@@ -41,7 +41,7 @@ Out of scope: checking prose or CLI command examples.
 
 - [x] Define a fence convention that names the template to apply against
 - [x] Write `scripts/check-skill-plan-examples.mjs`
-- [ ] Mark the existing examples and fix any that fail
+- [x] Mark the existing examples and fix any that fail
 - [ ] Add the step to the plugin-bundle job in CI
 
 ## Notes

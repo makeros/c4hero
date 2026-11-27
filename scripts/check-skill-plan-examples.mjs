@@ -104,13 +104,15 @@ function checkBlock(block, dir) {
     return [{ line: block.line, message: 'a plan needs an "operations" array' }]
   }
 
-  const dsl = path.join(dir, 'workspace.dsl')
-  const planFile = path.join(dir, 'plan.json')
-  rmSync(dsl, { force: true })
+  // Relative to the cwd `dir`: an absolute temp path can fail `init`'s project-root
+  // check when the temp dir is behind a symlink (/var -> /private/var on macOS).
+  const dsl = 'workspace.dsl'
+  const planFile = 'plan.json'
+  rmSync(path.join(dir, dsl), { force: true })
   rmSync(path.join(dir, 'workspace.c4hero.json'), { force: true })
   const init = cli(dir, 'init', '--template', template, '--file', dsl)
   if (!init.ok) return [{ line: block.line, message: `init --template ${template} failed: ${init.error?.message}` }]
-  writeFileSync(planFile, block.code)
+  writeFileSync(path.join(dir, planFile), block.code)
   const result = cli(dir, 'apply', '--plan', planFile, '--file', dsl, '--dry-run')
   if (!result.ok) return [{ line: block.line, message: `apply failed: ${result.error?.code ?? ''} ${result.error?.message}` }]
 

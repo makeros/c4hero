@@ -77,7 +77,7 @@ Write the plan to a temporary JSON file outside the repo (or in the scratchpad),
 Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are listed in
 `data.rejected`):
 
-```json
+```json plan blank
 {
   "operations": [
     { "op": "addPerson", "ref": "customer", "name": "Customer", "description": "Buys goods" },
