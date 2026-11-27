@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Claude Code plugin 0.4.0: `/c4hero:trace <scenario>`.** Follows a
+  scenario such as checkout from its entry point through the code across
+  containers, data stores, queues and external APIs, and proposes ordered
+  steps that each cite `path:line`. After approval it writes one dynamic view
+  drawn as a sequence diagram, with lifelines in call order, and exports it
+  when asked. Component-level traces and parallel step groups are not
+  covered.
 - **Claude Code plugin 0.3.0: `.dsl` changes made through Bash are checked.**
   A new Stop hook runs `c4hero check --fast` on every `.dsl` file git reports
   as modified, added, renamed or untracked before Claude finishes, and returns
