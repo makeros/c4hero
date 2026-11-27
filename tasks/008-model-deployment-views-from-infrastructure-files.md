@@ -43,7 +43,7 @@ Out of scope: cost or sizing data; reading live cloud state.
 - [x] Add a deployment step to model-from-codebase (discovery table and mapping rules)
 - [x] Add a deployment example to the skill's plan
 - [x] Cover update mode in sync-from-code
-- [ ] Try it on a fixture with compose and Kubernetes files
+- [x] Try it on a fixture with compose and Kubernetes files
 
 ## Notes
 
