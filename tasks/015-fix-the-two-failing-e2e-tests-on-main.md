@@ -48,6 +48,8 @@ Out of scope: other flaky tests; new e2e coverage.
 ## Notes
 
 - Source: c4hero plugin review, 2026-11-25.
+- Cause, `collection-workspace-canvas.spec.ts:267`: test expectation, not an app bug. `git bisect` names ec386af (view mode toggle on the tool rail). The rail is centred vertically (`top: 50%`), so each added button grows it up and down. With the AI assistant button above it, it now covers pane point (30, 180), where the journey clicked to deselect. The AI button took the click until the 30 s timeout. Fix: use the fixture's `clearSelection()`, which clicks at (20, 20).
+- Cause, `gauntlet-regressions.spec.ts:168`: test expectation, not an app bug. The test passes at b9e7174^ and fails at b9e7174 (orthogonal middle-segment drag). That commit keeps React Flow's edge selection across non-structural rebuilds, so the edited edge stays selected. `getEdgeLabelDensity` returns `full` for a selected edge, and the full label has none of the `span[title]` elements that only compact density renders. Fix: deselect before measuring the compact label.
 
 ## Implementation Plan
 
