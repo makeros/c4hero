@@ -1,6 +1,6 @@
 # Plan, commits and worklog
 
-Load before step 4 of implement-task.
+Load before step 2 of implementer.md. You are the implementer, working in `WT`.
 
 ## The implementation plan
 
@@ -28,7 +28,8 @@ hold.
 - Keep the task's `## Tasks` checklist as the progress tracker. If the plan shows a
   missing or wrong item, change the checklist in the same commit as the plan.
 - If the plan shows the Goal cannot be reached as written, or the work is several times
-  bigger than the task's `effort`, stop and ask the user before implementing.
+  bigger than the task's `effort`, stop and ask the user (AskUserQuestion, in your pane)
+  before implementing.
 
 ## Commits
 
@@ -61,7 +62,7 @@ Entries go through `taskmd worklog <ID> --add "<text>"` from `WT`; the file is
 | Blocker or surprise | What happened, how you got past it or what is needed |
 | Step finished | What now works and the check that showed it |
 | Review round | What the user asked for, and what changed |
-| Completed | Merged into main, and the commit range |
+| Completed | Approved by the user; rebasing onto main and fast-forwarding it next |
 
 One to three sentences each, facts only. Not every commit needs an entry; every decision
 does.
