@@ -19,6 +19,7 @@ verify:
     check: "`c4hero check` reports no missing-document warning after the page is linked"
   - type: assert
     check: "A second run without model changes leaves the page and images unchanged"
+owner: dev-1
 ---
 
 # Generate an architecture overview page with /c4hero:docs
