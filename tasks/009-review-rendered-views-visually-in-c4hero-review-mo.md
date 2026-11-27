@@ -40,7 +40,7 @@ Out of scope: changing layouts automatically.
 - [x] Add the export-and-look step to `review-model.md`, writing images outside the repo
 - [x] Define the visual checks and their fixes
 - [x] Handle a missing browser (exit 4) gracefully
-- [ ] Try it on a crowded view
+- [x] Try it on a crowded view
 
 ## Notes
 
