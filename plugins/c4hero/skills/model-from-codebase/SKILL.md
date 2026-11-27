@@ -51,6 +51,10 @@ plugin's `/c4hero:bootstrap` command runs create mode end to end.
 - Technology on every container and relationship (`Node.js, Express`, `PostgreSQL`, `HTTPS`,
   `AMQP`). Description is a short role, not a restatement of the name.
 - Relationship labels are verb phrases: "Reads orders from", "Publishes events to".
+- c4hero draws only explicit relationships (implied ones are off), so a system context view
+  shows no arrows from container-level relationships alone. For each person or external
+  system related to a container, also add the system-level relationship (`customer -> shop`,
+  `shop -> stripe`) with the same label.
 - Do not model libraries or internal packages as containers. Add components only if the
   user asks for that level.
 
@@ -115,7 +119,8 @@ Present, before any write:
 1. Elements: id (camelCase), type, name, technology, description, source file.
 2. Relationships: source -> destination, label, technology, source file.
 3. Views to create (system context, and a container view; adding the first containers auto-creates
-   a container view keyed `<systemId>-container`, so do not add another).
+   a container view keyed `<systemId>-container`, so do not add another. It holds only the
+   containers; Step 5 adds the people and external systems around them).
 4. Deployment (Step 3), per environment: its name and the files that define it; its nodes
    as an indented tree with id, name, technology, `instances` and source file; under each
    node the container instances and infrastructure nodes, each with its source file; the
@@ -144,9 +149,12 @@ Write the plan to a temporary JSON file outside the repo (or in the scratchpad),
 1. `<c4hero> apply --plan plan.json --dry-run` and show a summary of the diff.
 2. `<c4hero> apply --plan plan.json`. Read `data.refs`: it maps each plan `ref` to the real
    element id (derived from the name, e.g. `Orders API` -> `ordersApi`). Use those ids from here on.
-3. `<c4hero> link-doc <id> --path <repo-relative.md> --title "<title>"` for each confirmed doc.
-4. `<c4hero> check`. Fix errors; report warnings (missing descriptions, orphans) to the user.
-5. With deployment: `<c4hero> views` lists one `deployment` view per environment. Offer to
+3. If the plan added the system's first containers, run
+   `<c4hero> view update <systemId>-container --include '*'`: the auto-created container view
+   holds only the containers, and `*` adds the people and external systems related to them.
+4. `<c4hero> link-doc <id> --path <repo-relative.md> --title "<title>"` for each confirmed doc.
+5. `<c4hero> check`. Fix errors; report warnings (missing descriptions, orphans) to the user.
+6. With deployment: `<c4hero> views` lists one `deployment` view per environment. Offer to
    export them in one call (`<c4hero> export --views <a,b> --format png`, or `/c4hero:export`).
 
 Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are listed in
@@ -161,10 +169,12 @@ Plan format (an `EditPlan`; max 300 operations; validated on read, bad ops are l
     { "op": "addContainer", "ref": "web", "parent": "shop", "name": "Web App", "description": "Storefront SPA", "technology": "React" },
     { "op": "addContainer", "ref": "api", "parent": "shop", "name": "Orders API", "description": "Checkout logic", "technology": "Node.js, Express" },
     { "op": "addContainer", "ref": "db", "parent": "shop", "name": "Orders Database", "description": "Stores orders", "technology": "PostgreSQL", "tags": ["Database"] },
+    { "op": "addRelationship", "source": "customer", "destination": "shop", "description": "Browses and orders", "technology": "HTTPS" },
     { "op": "addRelationship", "source": "customer", "destination": "web", "description": "Browses and orders", "technology": "HTTPS" },
     { "op": "addRelationship", "source": "web", "destination": "api", "description": "Calls", "technology": "JSON/HTTPS" },
     { "op": "addRelationship", "source": "api", "destination": "db", "description": "Reads and writes orders", "technology": "SQL" },
     { "op": "addRelationship", "source": "api", "destination": "stripe", "description": "Charges cards", "technology": "HTTPS" },
+    { "op": "addRelationship", "source": "shop", "destination": "stripe", "description": "Charges cards", "technology": "HTTPS" },
     { "op": "addView", "viewType": "systemContext", "scope": "shop", "title": "Shop context" }
   ]
 }

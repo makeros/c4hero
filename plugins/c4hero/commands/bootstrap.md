@@ -13,7 +13,7 @@ Arguments: `$ARGUMENTS`. A word or phrase is the proposed product name; a path e
 Rules:
 - NEVER write a file in the repository before the user has confirmed the product name, the location and the proposed model.
 - Model the system context and containers only. Components and deployment are out of scope here; step 7 offers the follow-ups.
-- Write only through `c4hero init`, `c4hero apply --plan`, `c4hero link-doc` and `c4hero check`. No hand-written DSL.
+- Write only through `c4hero init`, `c4hero apply --plan`, `c4hero view update`, `c4hero link-doc` and `c4hero check`. No hand-written DSL.
 
 ## 1. Make sure there is no model yet
 
@@ -43,8 +43,8 @@ For a large repository (many services or deployables), suggest delegating discov
 Present, as `model-from-codebase` Step 4 describes:
 
 1. People, the software system, external systems and containers: id (camelCase), type, name, technology, description, source file.
-2. Relationships: source -> destination, label (verb phrase), technology, source file.
-3. Views: a system context view of the system, and its container view (created automatically with the first container, keyed `<systemId>-container`).
+2. Relationships: source -> destination, label (verb phrase), technology, source file. Include the system-level relationships the skill's Step 2 asks for (each person -> the system, the system -> each external system); without them the system context view has no arrows.
+3. Views: a system context view of the system, and its container view (created automatically with the first container, keyed `<systemId>-container`), which will also show the people and external systems around the containers.
 4. Existing markdown to link (`README*`, `docs/`, ADRs, per-service READMEs), with the element or relationship each file describes.
 5. Guesses marked "unverified", and anything skipped.
 
@@ -56,7 +56,8 @@ Ask the user to approve, change or drop items. Then STOP. Proceed only on an exp
 2. Write the plan JSON to a file outside the repository (a temporary directory or the scratchpad), in the format `model-from-codebase` Step 5 shows: people and systems, then containers with `parent`, then relationships, then `{ "op": "addView", "viewType": "systemContext", "scope": "<system ref>", "title": "<System> - System Context" }`.
 3. `c4hero apply --plan <file> --dry-run --file <location>` and summarise the diff.
 4. `c4hero apply --plan <file> --file <location>`. Read `data.ops`: report any `skipped` or `rejected` entry with its reason and fix it with a follow-up plan. `data.refs` maps each plan `ref` to the real id; use those ids from here on.
-5. `c4hero views --file <location>`: there must be a `systemContext` view and a `container` view for the system. If the container view is missing, add it with a one-op plan (`"viewType": "container"`, the same `scope`).
+5. `c4hero view update <systemId>-container --include '*' --file <location>`: the auto-created container view holds only the containers, and `*` adds the people and external systems related to them.
+6. `c4hero views --file <location>`: there must be a `systemContext` view with relationships, and a `container` view for the system with its people and external systems. If the container view is missing, add it with a one-op plan (`"viewType": "container"`, the same `scope`) and include `*` as above.
 
 ## 6. Link docs and check
 

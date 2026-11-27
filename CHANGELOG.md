@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and ends with a clean `check`, leaving a system context view and a
   container view. `/c4hero:sync-from-code` and `/c4hero:trace` now point
   repositories without a workspace to it. Components and deployment are left
-  to the other commands.
+  to the other commands. `model-from-codebase` now also proposes system-level
+  relationships (person to system, system to external system), so the
+  system context view draws arrows, and widens the auto-created container
+  view to the people and external systems around the containers.
 - **Claude Code plugin 0.6.0: export several views in one call.**
   `c4hero export --all` or `--views a,b,c` with `--out-dir <dir>` writes
   `<dir>/<viewKey>.<format>` for each view from one browser launch instead
